@@ -1,35 +1,87 @@
-# Documentation map
+# Documentation Hub
 
-Player instructions live in the root [README](../README.md) and
-[Russian README](../README.ru.md). They describe the current release.
+Welcome to the Silksong Co-op documentation hub.
+
+User-facing setup instructions and guides are located in the [English README](../README.md) and [Russian README](../README.ru.md).
+
+## Current Release Status (v4.0.1 / Protocol v12)
+
+- **Mod Version**: `4.0.1`
+- **Protocol**: [v12](protocol-v12.md) (binary wire format)
+- **Target Game**: Steam PC release of *Hollow Knight: Silksong* (see [Game Compatibility](game-compatibility.md))
+- **Release Notes**: [CHANGELOG.md](../CHANGELOG.md)
+- **Release Preflight**: [Release Checklist](release-checklist.md) and [Packaging Guide](RELEASING.md)
+
+---
 
 ## Maintainer references
 
-- [Architecture](architecture.md) — current project structure and data flow.
-- [Protocol v12](protocol-v12.md) — current wire contract for mod v4.0.1 and v4.0.0; older v3.3.9 beta builds used [v11](protocol-v11.md).
-- [State authority](state-authority.md) — current state ownership and replication rules.
-- [Testing](testing.md) — automated coverage and live-game test boundaries.
-- [Game compatibility](game-compatibility.md) — build and runtime compatibility checks.
-- [Mod CI job](ci-mod-job.md) — runner requirements and CI behavior.
-- [Release process](RELEASING.md) and [release checklist](release-checklist.md).
-- [Security policy](../SECURITY.md) and [third-party notices](../THIRD-PARTY-NOTICES.md).
+Core architectural and operational specifications governing current development:
+
+| Document | Purpose |
+|---|---|
+| [Architecture](architecture.md) | System overview, module decomposition (`Core` vs `Mod`), transport abstraction, and data flow. |
+| [Protocol v12](protocol-v12.md) | Wire protocol specifications: packet headers, channel layouts, serialization, and cryptographic handshake. |
+| [State Authority](state-authority.md) | Host authority model, distributed entity replication, pickup deduplication, and revision ledgers. |
+| [Co-op Invariants](coop-invariants.md) | Strict behavioral invariants for player death, bench respawn, currency convergence, and inventory sync. |
+| [Game Compatibility](game-compatibility.md) | Compatibility matrix, game assembly dependencies, and runtime environment checks. |
+| [Testing Guide](testing.md) | Automated testing architecture, test tiers, deterministic mock simulations, and live game checks. |
+| [Reconnect and Resync](reconnect-and-resync.md) | Session lifecycle, delta catch-up protocol, reconnection handling, and timeout isolation. |
+| [3+ Player Scaling Analysis](multiplayer-3plus-analysis.md) | Analysis and operational bounds for 3+ player Steam sessions. |
+| [CI Mod Runner Job](ci-mod-job.md) | GitHub Actions CI runner matrix, headless execution, and secrets handling. |
+| [Packaging & Release Process](RELEASING.md) | Release packaging scripts, reproducible builds, PDB path scrubbing, and artifact verification. |
+| [Release Checklist](release-checklist.md) | Operational pre-flight checklist for publishing releases. |
+| [Localization & Translating](translating.md) | XML string catalogs, localization workflow, and translation fallbacks. |
+| [Security Policy](../SECURITY.md) | Multiplayer trust model, save file mutation impact, and vulnerability disclosure. |
+| [Third-Party Notices](../THIRD-PARTY-NOTICES.md) | Licensing information for BepInEx, HarmonyX, and third-party dependencies. |
+
+---
+
+## Active Plans & Verification Records
+
+Recent verification milestones, test infrastructure specifications, and active checklists:
+
+| Document | Date | Description |
+|---|---|---|
+| [Stability Plan Verification](stability-plan-verification-2026-11-23.md) | 2026-11-23 | Latest stability verification record across test suites and release gates. |
+| [Full Repository Audit Campaign Report](audit-campaign-report.md) | 2026-11-18 | Consolidated findings and remediation roadmap across all subsystems. |
+| [Audit Campaign Execution Log](audit-campaign-log.md) | 2026-11-18 | Campaign execution checkpoints and milestone progression log. |
+| [Beam Max Execution Log](beam-max-execution.md) | 2026-11-18 | BEAM_MAX implementation execution and verification checkpoint log. |
+| [Beam Max Milestones](beam-max-milestones.md) | 2026-11-18 | Milestone status and task completion registry for BEAM_MAX. |
+| [Teamwork Spec](teamwork-spec.md) | 2026-11-18 | Teamwork campaign specification and operational boundaries. |
+| [Verification Status (2026-11-16)](verification-2026-11-16.md) | 2026-11-16 | Automated preflight and test run records for protocol v12 development. |
+| [Verification Status (2026-11-14)](verification-2026-11-14.md) | 2026-11-14 | Initial automated verification records and test baseline. |
+| [Test Infrastructure Spec](../TEST_INFRA.md) | — | Four-tier test suite architecture, headless CI, and deterministic virtual timing. |
+| [Test Readiness Record](../TEST_READY.md) | — | Comprehensive E2E regression suite sign-off and execution semantics. |
+| [Environment Work Checklist](../TODO.md) | — | Runtime visual effects, clone geometry, and physics prober tasks. |
+
+---
 
 ## Historical records
 
-Versioned smoke reports, audit reports, campaign logs, protocol v8/v10
-specifications, and superseded plans record past project states. Their version,
-test counts, protocol numbers, and conclusions are historical snapshots. Use the
-current references above when making changes or preparing a release.
+The following documents represent historical records, superseded improvement plans, earlier wire protocol versions, and older audit logs preserved for reference:
 
-## Latest verification and planned work
+### Historical Wire Protocols
+- [Protocol v11](protocol-v11.md) — Used in v3.3.x beta builds.
+- [Protocol v10](protocol-v10.md) — Legacy packet layout and serialization.
+- [Protocol v8](protocol-v8.md) — Early cooperative networking format.
+- [Migration Guide 2.x to 3.0](migration-2.x-to-3.0.md) — Architectural transition notes from v2.x to v3.0.
 
-Current release is v4.0.1. Live Steam groups, Unity scene transitions and revive remain unverified. See the release notes in [CHANGELOG](../CHANGELOG.md) and the current [game compatibility status](game-compatibility.md).
+### Historical Audits & Reviews
+- [Read-Only Audit (2026-11-16)](audit-2026-11-16.md) — Static review and bounded task list.
+- [Audit Fixes for v3.3.4](audit-fixes-3.3.4.md) — Fixes applied for release v3.3.4.
+- [Code Review (2026-10-28)](code-review-2026-10-28.md) — Early code review and defect analysis.
+- [Copilot Remediation Status](copilot-remediation-status.md) — Status log of early automated remediations.
 
+### Historical Smoke Tests & Execution Logs
+- [Smoke Test v3.3.3](smoke-3.3.3.md) — Verification results for release v3.3.3.
+- [Smoke Test v3.3.2](smoke-3.3.2.md) — Verification results for release v3.3.2.
+- [Campaign Log (2026-11-08)](campaign-log-2026-11-08.md) — Historical milestone tracking log.
+- [Execution Log (2026-11-09)](execution-log-2026-11-09.md) — Release build execution log.
 
-- [Beam Max implementation and verification](beam-max-execution.md) — historical checkpoint before v4.0.0 release.
-
-- [Verification status, 2026-11-14](verification-2026-11-14.md)
-- [Verification status, 2026-11-16](verification-2026-11-16.md)
-- [Full repository audit campaign report, 2026-11-18](audit-campaign-report.md)
-- [Runtime visual/environment work checklist](../TODO.md)
-
+### Superseded Plans & Baselines
+- [Global Improvement Plan (2026-11)](global-improvement-plan-2026-11.md) — High-level backlog and task categorization.
+- [Improvement Plan (2026-11)](improvement-plan-2026-11.md) — Subsystem improvement planning.
+- [Original Improvement Plan](improvement-plan.md) — Initial roadmap for stabilization.
+- [Quality and Stability Plan](quality-stability-plan.md) — Architectural stabilization guidelines.
+- [Performance Baseline (2026-11)](perf-baseline-2026-11.md) — Early benchmark measurements.

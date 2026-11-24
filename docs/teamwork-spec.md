@@ -5,7 +5,7 @@ Execute the full BEAM_MAX plan (tasks 01–13) for the Silksong co-op mod: basel
 
 ## Scope
 - Tasks 01–13 from `BEAM_MAX_PLAN.txt`.
-- Repository: `D:\antigravity\silksong_coop_mod`, branch `master`, HEAD `a90f51a`, mod 3.3.9, protocol v12.
+- Repository: `<repo_root>`, branch `master`, HEAD `a90f51a`, mod 3.3.9, protocol v12.
 - Environment: ManagedDir game assemblies available; self-hosted Mod runner available.
 
 ## Boundaries

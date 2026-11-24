@@ -9,6 +9,10 @@
     <!-- Compile production decisions directly. Program supplies deterministic API shims,
          so these checks do not replace Unity-engine or in-game physics verification. -->
     <Compile Include="../../src/SilksongCoop.Mod/Revive/UnityGroundProber.cs" Link="UnityGroundProber.cs" />
+    <Compile Include="../../src/SilksongCoop.Mod/State/WorldObjectMatch.cs" Link="WorldObjectMatch.cs" />
+    <Compile Include="../../src/SilksongCoop.Mod/State/WorldObjectKey.cs" Link="WorldObjectKey.cs" />
+    <Compile Include="../../src/SilksongCoop.Mod/State/EnemySyncController.Pickups.cs" Link="EnemySyncController.Pickups.cs" />
+    <Compile Include="../../src/SilksongCoop.Core/State/StableObjectKey.cs" Link="StableObjectKey.cs" />
     <Compile Include="../../src/SilksongCoop.Core/Revive/IGroundProber.cs" Link="IGroundProber.cs" />
     <Compile Include="../../src/SilksongCoop.Core/Revive/SafeGroundSolver.cs" Link="SafeGroundSolver.cs" />
   </ItemGroup>

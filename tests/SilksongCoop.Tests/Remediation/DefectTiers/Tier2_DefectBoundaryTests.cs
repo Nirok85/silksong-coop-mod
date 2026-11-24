@@ -19,7 +19,7 @@ namespace SilksongCoop.Tests.DefectRemediationTiers
 {
     /// <summary>
     /// Tier 2: Boundary Value Analysis (BVA), Error Handling, and Adversarial Invariant Tests.
-    /// Covers all 25 features/defect remediations from ORIGINAL_REQUEST.md (CRIT-01 through ARCH-03).
+    /// Covers all 25 features/defect remediations from project specifications (CRIT-01 through ARCH-03).
     /// Each feature includes at least 5 boundary/negative/overflow/concurrency tests (Total: 125 tests).
     /// </summary>
     public class Tier2DefectBoundaryTests

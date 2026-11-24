@@ -3,7 +3,7 @@
 ## Baseline
 
 - Date: 2026-11-18
-- Repository: `D:/antigravity/silksong_coop_mod`
+- Repository: `<repo_root>`
 - HEAD: `a64ddc43b0df3e808a44025f94af88a767df14ac`
 - Working tree: dirty (existing in-progress changes preserved)
 - Protocol: v12
@@ -29,5 +29,5 @@
 
 - Specification: `docs/teamwork-spec.md`
 - Campaign report: `docs/audit-campaign-report.md`
-- F-04 mutation evidence: `C:/Users/rfrdf/AppData/Local/Temp/opencode/f04-mutation-proof-20261118`
+- F-04 mutation evidence: `$env:TEMP/opencode/f04-mutation-proof-20261118`
 - Prior detailed audit: `docs/audit-2026-11-16.md`

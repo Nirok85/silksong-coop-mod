@@ -1,4 +1,5 @@
 using SilksongCoop.Mod.Revive;
+using SilksongCoop.Mod.State;
 using UnityEngine;
 
 int passed = 0;
@@ -8,7 +9,7 @@ void Setup(Vector3 center, Vector3 size)
     var hero = new HeroController();
     hero.Collider = new BoxCollider2D { transform = hero.transform, bounds = new Bounds(center, size), size = size };
     HeroController.instance = hero;
-    Physics2D.Hits.Clear(); Physics2D.Obstacles.Clear(); Physics2D.RayCapacities.Clear();
+    Physics2D.Hits.Clear(); Physics2D.Obstacles.Clear(); Physics2D.RayCapacities.Clear(); Physics2D.SupportHits = null;
     Physics2D.Hits.Add(new RaycastHit2D { collider = new Collider2D(), normal = new Vector2(0, 1), point = new Vector2(5, 0), distance = 1 });
 }
 Setup(new Vector3(10.6f, 21.2f, 0), new Vector3(2, 4, 0));
@@ -54,10 +55,36 @@ Check(Math.Abs(Physics2D.LastSize.x - 4f) < .001f, "scaled width used");
 Setup(new Vector3(0, 1, 0), new Vector3(1, 2, 0));
 Physics2D.Hits.Clear();
 HeroController.instance!.hazardRespawnLocation = new Vector3(88.5f, 14.25f, 0);
-Check(new UnityGroundProber().TryFindSafeGround(5, 0, out x, out y), "fallback to hazardRespawnLocation when raycasts find no floor");
+Check(!new UnityGroundProber().TryFindSafeGround(5, 0, out _, out _), "remembered hazard point without a floor must fall back to bench");
+Physics2D.SupportHits = new[] { new RaycastHit2D
+{
+    collider = new Collider2D(), normal = new Vector2(0, 1),
+    point = new Vector2(88.5f, 14.24f), distance = .03f
+} };
+Check(new UnityGroundProber().TryFindSafeGround(5, 0, out x, out y), "supported hazard point remains available");
 Check(Math.Abs(x - 88.5f) < .001f && Math.Abs(y - 14.25f) < .001f, "hazard fallback coordinates must match hazardRespawnLocation");
 
-Console.WriteLine($"Production UnityGroundProber source checks passed: {passed}");
+Setup(new Vector3(0, 1, 0), new Vector3(1, 2, 0));
+var inside = Physics2D.Hits[0]; inside.distance = 0f; Physics2D.Hits[0] = inside;
+Check(!new UnityGroundProber().TryFindSafeGround(5, 0, out _, out _), "ray beginning inside terrain cannot establish support");
+Check(!new UnityGroundProber().TryFindSafeGround(float.NaN, 0, out _, out _), "non-finite partner coordinates rejected");
+
+Setup(new Vector3(0, 1, 0), new Vector3(1, 2, 0));
+for (int i = 0; i < 128; i++)
+    Physics2D.Obstacles.Add(new Collider2D { isTrigger = true, bounds = new Bounds(new Vector3(5, 1, 0), new Vector3(1, 1, 0)) });
+Check(!new UnityGroundProber().TryFindSafeGround(5, 0, out _, out _), "saturated clearance query must fail closed");
+
+var firstDrop = new object();
+var newDrop = new object();
+Check(WorldObjectMatch.FindUnique(new[] { firstDrop }, _ => true) == firstDrop, "exactly one pickup can be observed");
+Check(WorldObjectMatch.FindUnique(new[] { firstDrop, newDrop }, _ => true) == null, "a second matching pickup must block removal");
+Check(WorldObjectMatch.FindUnique(new[] { firstDrop, newDrop }, p => p == newDrop) == newDrop, "unrelated pickup does not hide a match");
+Check(WorldObjectMatch.IsAtPropPosition(2f, 1f, 2.1f, 1f), "fixed prop position tolerates a small offset");
+Check(!WorldObjectMatch.IsAtPropPosition(3f, 1f, 2.1f, 1f), "matching path at another position cannot identify a prop");
+Check(!WorldObjectMatch.IsAtPropPosition(float.NaN, 1f, 2f, 1f), "invalid prop coordinates cannot match");
+
+PickupChecks.Run(Check);
+Console.WriteLine($"Production Unity adapter and match checks passed: {passed}");
 
 public sealed class HeroController
 {
@@ -96,7 +123,7 @@ namespace UnityEngine
             center = new((minX + maxX) / 2, (minY + maxY) / 2, 0); size = new(maxX - minX, maxY - minY, 0);
         }
     }
-    public class Transform
+    public partial class Transform
     {
         public Vector3 position, scale = new(1, 1, 1);
         public Transform? parent;
@@ -118,11 +145,12 @@ namespace UnityEngine
     public struct RaycastHit2D { public Collider2D? collider; public Vector2 normal, point; public float distance; }
     public struct ContactFilter2D { public bool useTriggers; }
     public sealed class UnityException : Exception { }
-    public static class GameObject { public static object FindWithTag(string _) => new(); }
+    public partial class GameObject { public static object FindWithTag(string _) => new(); }
     public static class LayerMask { public static int NameToLayer(string name) => name switch { "Terrain" => 8, "Hero Detector" => 13, "Soft Terrain" => 25, _ => -1 }; }
     public static class Physics2D
     {
         public static readonly List<RaycastHit2D> Hits = new();
+        public static RaycastHit2D[]? SupportHits;
         public static readonly List<Collider2D> Obstacles = new();
         public static readonly List<int> RayCapacities = new();
         public static Vector2 LastSize;
@@ -130,8 +158,9 @@ namespace UnityEngine
         public static int RaycastNonAlloc(Vector2 origin, Vector2 direction, RaycastHit2D[] buffer, float distance, int mask)
         {
             LastMask = mask; RayCapacities.Add(buffer.Length);
-            int count = Math.Min(buffer.Length, Hits.Count);
-            for (int i = 0; i < count; i++) buffer[i] = Hits[i];
+            IReadOnlyList<RaycastHit2D> hits = distance < .2f && SupportHits != null ? SupportHits : Hits;
+            int count = Math.Min(buffer.Length, hits.Count);
+            for (int i = 0; i < count; i++) buffer[i] = hits[i];
             return count;
         }
         public static int OverlapBox(Vector2 center, Vector2 size, float angle, ContactFilter2D filter, Collider2D[] buffer)

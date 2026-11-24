@@ -1394,7 +1394,7 @@ namespace SilksongCoop.Tests.E2ERemediationTests
         public void F17_B01_ExactBoundary15Hz_Accepted()
         {
             var rate = new AdaptiveTickRate(30f);
-            RemediationTestHarness.SetDefaultTickHzSafe(rate, 15.0f);
+            rate.SetDefaultTickHz(15.0f);
             Assert.Equal(15.0f, rate.DefaultTickHz);
             rate.Reset();
             Assert.Equal(15.0f, rate.CurrentTickHz);
@@ -1404,7 +1404,7 @@ namespace SilksongCoop.Tests.E2ERemediationTests
         public void F17_B02_ExactBoundary60Hz_Accepted()
         {
             var rate = new AdaptiveTickRate(30f);
-            RemediationTestHarness.SetDefaultTickHzSafe(rate, 60.0f);
+            rate.SetDefaultTickHz(60.0f);
             Assert.Equal(60.0f, rate.DefaultTickHz);
             rate.Reset();
             Assert.Equal(60.0f, rate.CurrentTickHz);
@@ -1414,7 +1414,7 @@ namespace SilksongCoop.Tests.E2ERemediationTests
         public void F17_B03_BelowMinimum14_99Hz_ClampedTo15Hz()
         {
             var rate = new AdaptiveTickRate(30f);
-            RemediationTestHarness.SetDefaultTickHzSafe(rate, 14.99f);
+            rate.SetDefaultTickHz(14.99f);
             Assert.Equal(15.0f, rate.DefaultTickHz);
             rate.Reset();
             Assert.Equal(15.0f, rate.CurrentTickHz);
@@ -1424,7 +1424,7 @@ namespace SilksongCoop.Tests.E2ERemediationTests
         public void F17_B04_AboveMaximum60_01Hz_ClampedTo60Hz()
         {
             var rate = new AdaptiveTickRate(30f);
-            RemediationTestHarness.SetDefaultTickHzSafe(rate, 60.01f);
+            rate.SetDefaultTickHz(60.01f);
             Assert.Equal(60.0f, rate.DefaultTickHz);
             rate.Reset();
             Assert.Equal(60.0f, rate.CurrentTickHz);
@@ -1436,7 +1436,7 @@ namespace SilksongCoop.Tests.E2ERemediationTests
             var rate = new AdaptiveTickRate(30f);
             for (int i = 15; i <= 60; i++)
             {
-                RemediationTestHarness.SetDefaultTickHzSafe(rate, i);
+                rate.SetDefaultTickHz(i);
             }
             Assert.Equal(60f, rate.DefaultTickHz);
             rate.Reset();

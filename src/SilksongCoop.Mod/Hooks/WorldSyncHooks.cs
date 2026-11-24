@@ -69,7 +69,7 @@ namespace SilksongCoop.Mod.Hooks
             if (RemoteApplyScope.IsActive) return;
             if (SilksongCoopPlugin.Instance?.CanTrackCurrency != true) return;
 
-            ulong key = WorldObjectKey.ComputePickup(__instance);
+            ulong key = SilksongCoopPlugin.Instance?.EnemySync?.GetLocalPickupClaimKey(__instance) ?? 0;
             if (key == 0) return;
 
             var position = __instance.transform.position;

@@ -722,8 +722,8 @@ namespace SilksongCoop.Tests
             // Invariants for Defect 18:
             Assert.Contains("_rimLight.intensity > 0f", content);
             Assert.DoesNotContain("_rimLight.intensity > 0.1f", content);
-            Assert.Contains("_rimLight.intensity <= 0.05f", content);
-            Assert.Contains("_rimLight.intensity = 0f;", content);
+            Assert.Contains("DashTrailLifecycle.FadeRimLight(_rimLight.intensity, deltaTime)", content);
+            Assert.Contains("_rimLight.intensity == 0f", content);
             Assert.Contains("_rimLightObject?.SetActive(false);", content);
         }
 

@@ -9,17 +9,30 @@
     <Version>4.0.1</Version>
     <AssemblyVersion>4.0.1.0</AssemblyVersion>
     <FileVersion>4.0.1.0</FileVersion>
+    <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild Condition="'$(Configuration)' == 'Release'">true</ContinuousIntegrationBuild>
+    <PathMap>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../'))=/</PathMap>
     <!-- 
       Configure the Managed directory path to your Silksong installation:
-      Windows: D:\SteamLibrary\steamapps\common\Hollow Knight Silksong\Hollow Knight Silksong_Data\Managed
+      Windows: C:\Program Files (x86)\Steam\steamapps\common\Hollow Knight Silksong\Hollow Knight Silksong_Data\Managed
       Linux: ~/.steam/steam/steamapps/common/Hollow Knight Silksong/Hollow Knight Silksong_Data/Managed
       macOS: ~/Library/Application Support/Steam/steamapps/common/Hollow Knight Silksong/Hollow Knight Silksong_Data/Managed
       
       You can override this via environment variable or MSBuild property:
       dotnet build -p:ManagedDir="/path/to/your/Managed"
     -->
-    <ManagedDir Condition="'$(ManagedDir)' == ''">D:\SteamLibrary\steamapps\common\Hollow Knight Silksong\Hollow Knight Silksong_Data\Managed</ManagedDir>
+    <ManagedDir Condition="'$(ManagedDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Hollow Knight Silksong\Hollow Knight Silksong_Data\Managed</ManagedDir>
+    <GameAssembliesPresent Condition="'$(ManagedDir)' != '' and Exists('$(ManagedDir)\Assembly-CSharp.dll')">true</GameAssembliesPresent>
+    <GameAssembliesPresent Condition="'$(GameAssembliesPresent)' == ''">false</GameAssembliesPresent>
   </PropertyGroup>
+
+  <ItemGroup Condition="'$(GameAssembliesPresent)' != 'true'">
+    <Compile Remove="**\*.cs" />
+  </ItemGroup>
+
+  <Target Name="WarnSkipModBuild" BeforeTargets="BeforeBuild" Condition="'$(GameAssembliesPresent)' != 'true'">
+    <Message Importance="high" Text="[SKIP] Silksong game assemblies not found at '$(ManagedDir)'. SilksongCoop.Mod compilation skipped (headless CI mode)." />
+  </Target>
 
   <ItemGroup>
     <ProjectReference Include="..\SilksongCoop.Core\SilksongCoop.Core.csproj" />
@@ -30,7 +43,7 @@
     <PackageReference Include="HarmonyX" Version="2.9.0" />
   </ItemGroup>
 
-  <ItemGroup>
+  <ItemGroup Condition="'$(GameAssembliesPresent)' == 'true'">
     <Reference Include="TeamCherry.TK2D">
       <HintPath>$(ManagedDir)\TeamCherry.TK2D.dll</HintPath>
       <Private>false</Private>

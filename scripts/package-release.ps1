@@ -1,13 +1,14 @@
-# Builds the release artifacts for the Silksong Co-op mod on Windows.
+﻿# Builds the release artifacts for the Silksong Co-op mod on Windows.
 #
 # Usage:
-#   pwsh ./scripts/package-release.ps1 -ManagedDir "D:\SteamLibrary\...\Hollow Knight Silksong_Data\Managed"
-#   pwsh ./scripts/package-release.ps1 -ManagedDir ... -BepInExZip C:\downloads\BepInEx_x64_5.4.21.0.zip
+#   pwsh ./scripts/package-release.ps1 -ManagedDir "<game_dir>\Hollow Knight Silksong_Data\Managed"
+#   pwsh ./scripts/package-release.ps1 -ManagedDir ... -BepInExZip /path/to/BepInEx_x64_5.4.21.0.zip
 #   pwsh ./scripts/package-release.ps1 -ManagedDir ... -SkipBundle
 #
 # Produces in dist/ (or -OutputDir):
 #   SilksongCoop_v<version>.zip              -- Windows, self-contained (BepInEx 5.4.21 x64)
 #   SilksongCoop_v<version>_plugin-only.zip  -- plugin DLLs only (Linux/macOS or existing BepInEx)
+#   SilksongCoop_v<version>_Thunderstore.zip -- Thunderstore package (mod manager format)
 #
 # The version is read from src/SilksongCoop.Mod/SilksongCoop.Mod.csproj.
 [CmdletBinding()]
@@ -140,18 +141,38 @@ function Write-ChecksumManifest {
     Write-Host "  -> $manifest"
 }
 
-function Copy-ReleaseDocs {
-    param([string]$Destination)
+function Copy-ModPluginFiles {
+    param(
+        [string]$DestinationDir,
+        [string]$Version,
+        [string]$ModDllPath,
+        [string]$CoreDllPath,
+        [string]$ModPdbPath,
+        [string]$CorePdbPath
+    )
 
-    foreach ($doc in @('README.md', 'README.ru.md', 'CHANGELOG.md', 'ROADMAP.md')) {
+    if (-not (Test-Path -LiteralPath $DestinationDir -PathType Container)) {
+        New-Item -ItemType Directory -Path $DestinationDir -Force | Out-Null
+    }
+
+    Copy-Item $ModDllPath (Join-Path $DestinationDir 'SilksongCoop.Mod.dll')
+    Copy-Item $CoreDllPath (Join-Path $DestinationDir 'SilksongCoop.Core.dll')
+    Copy-Item $ModPdbPath (Join-Path $DestinationDir 'SilksongCoop.Mod.pdb')
+    Copy-Item $CorePdbPath (Join-Path $DestinationDir 'SilksongCoop.Core.pdb')
+    Copy-Item (Join-Path $root 'assets\com.silksong.coop.cfg.example') (Join-Path $DestinationDir 'com.silksong.coop.cfg.example')
+
+    foreach ($doc in @('README.md', 'README.ru.md', 'CHANGELOG.md')) {
         $path = Join-Path $root $doc
         if (Test-Path -LiteralPath $path -PathType Leaf) {
-            Copy-Item -LiteralPath $path -Destination $Destination
+            Copy-Item -LiteralPath $path -Destination $DestinationDir
         }
     }
-    $docsDir = Join-Path $root 'docs'
-    if (Test-Path -LiteralPath $docsDir -PathType Container) {
-        Copy-Item -LiteralPath $docsDir -Destination (Join-Path $Destination 'docs') -Recurse
+
+    $installTemplate = Join-Path $root 'assets\INSTALL.txt'
+    if (Test-Path -LiteralPath $installTemplate -PathType Leaf) {
+        $install = Get-Content -LiteralPath $installTemplate -Raw -Encoding UTF8
+        $install = $install.Replace('__VERSION__', $Version)
+        [System.IO.File]::WriteAllText((Join-Path $DestinationDir 'INSTALL.txt'), $install, (New-Object System.Text.UTF8Encoding($false)))
     }
 }
 
@@ -178,8 +199,15 @@ $modBin = Join-Path $root 'src\SilksongCoop.Mod\bin\Release\netstandard2.1'
 $coreBin = Join-Path $root 'src\SilksongCoop.Core\bin\Release\netstandard2.1'
 $modDll = Join-Path $modBin 'SilksongCoop.Mod.dll'
 $coreDll = Join-Path $coreBin 'SilksongCoop.Core.dll'
+$modPdb = Join-Path $modBin 'SilksongCoop.Mod.pdb'
+$corePdb = Join-Path $coreBin 'SilksongCoop.Core.pdb'
 Assert-File $modDll
 Assert-File $coreDll
+Assert-File $modPdb
+Assert-File $corePdb
+Assert-File (Join-Path $root 'assets\com.silksong.coop.cfg.example')
+Assert-File (Join-Path $root 'assets\manifest.json')
+Assert-File (Join-Path $root 'assets\icon.png')
 
 if (-not (Test-Path -LiteralPath $OutputDir -PathType Container)) {
     New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
@@ -192,36 +220,62 @@ New-Item -ItemType Directory -Path $work -Force | Out-Null
 try {
     # ---------------- plugin-only package ----------------
     $plugin = Join-Path $work 'plugin'
-    New-Item -ItemType Directory -Path (Join-Path $plugin 'SilksongCoop') -Force | Out-Null
-    Copy-Item $modDll (Join-Path $plugin 'SilksongCoop\SilksongCoop.Mod.dll')
-    Copy-Item $coreDll (Join-Path $plugin 'SilksongCoop\SilksongCoop.Core.dll')
-    Copy-Item (Join-Path $root 'assets\com.silksong.coop.cfg') $plugin
-    Copy-ReleaseDocs $plugin
-    Copy-Item (Join-Path $root 'LICENSE') $plugin
-    Copy-Item (Join-Path $root 'THIRD-PARTY-NOTICES.md') $plugin
-    Copy-Item (Join-Path $root 'LICENSES') (Join-Path $plugin 'LICENSES') -Recurse
-
-    $install = Get-Content (Join-Path $root 'assets\INSTALL.txt') -Raw -Encoding UTF8
-    $install = $install.Replace('__VERSION__', $version)
-    [System.IO.File]::WriteAllText((Join-Path $plugin 'INSTALL.txt'), $install, (New-Object System.Text.UTF8Encoding($false)))
+    $pluginModDir = Join-Path $plugin 'BepInEx\plugins\SilksongCoop'
+    Copy-ModPluginFiles -DestinationDir $pluginModDir -Version $version -ModDllPath $modDll -CoreDllPath $coreDll -ModPdbPath $modPdb -CorePdbPath $corePdb
+    Copy-Item (Join-Path $root 'LICENSE') $pluginModDir
+    Copy-Item (Join-Path $root 'THIRD-PARTY-NOTICES.md') $pluginModDir
+    Copy-Item (Join-Path $root 'LICENSES') (Join-Path $pluginModDir 'LICENSES') -Recurse
 
     $pluginZip = Join-Path $OutputDir "SilksongCoop_v${version}_plugin-only.zip"
     New-PortableZip -SourceDir $plugin -DestinationPath $pluginZip
     Write-Host "  -> $pluginZip"
 
+    # ---------------- Thunderstore package ----------------
+    $thunderstore = Join-Path $work 'thunderstore'
+    $thunderstoreModDir = Join-Path $thunderstore 'plugins\SilksongCoop'
+    New-Item -ItemType Directory -Path $thunderstoreModDir -Force | Out-Null
+
+    Copy-Item $modDll (Join-Path $thunderstoreModDir 'SilksongCoop.Mod.dll')
+    Copy-Item $coreDll (Join-Path $thunderstoreModDir 'SilksongCoop.Core.dll')
+    Copy-Item $modPdb (Join-Path $thunderstoreModDir 'SilksongCoop.Mod.pdb')
+    Copy-Item $corePdb (Join-Path $thunderstoreModDir 'SilksongCoop.Core.pdb')
+    Copy-Item (Join-Path $root 'assets\com.silksong.coop.cfg.example') (Join-Path $thunderstoreModDir 'com.silksong.coop.cfg.example')
+
+    $manifestRaw = Get-Content -LiteralPath (Join-Path $root 'assets\manifest.json') -Raw -Encoding UTF8
+    $manifestJson = $manifestRaw | ConvertFrom-Json
+    $manifestJson.version_number = $version
+    $manifestUpdated = $manifestJson | ConvertTo-Json -Depth 10
+    [System.IO.File]::WriteAllText((Join-Path $thunderstore 'manifest.json'), $manifestUpdated, (New-Object System.Text.UTF8Encoding($false)))
+
+    Copy-Item (Join-Path $root 'assets\icon.png') (Join-Path $thunderstore 'icon.png')
+    Copy-Item (Join-Path $root 'README.md') (Join-Path $thunderstore 'README.md')
+    Copy-Item (Join-Path $root 'CHANGELOG.md') (Join-Path $thunderstore 'CHANGELOG.md')
+    Copy-Item (Join-Path $root 'LICENSE') (Join-Path $thunderstore 'LICENSE')
+
+    $thunderstoreZip = Join-Path $OutputDir "SilksongCoop_v${version}_Thunderstore.zip"
+    New-PortableZip -SourceDir $thunderstore -DestinationPath $thunderstoreZip
+    Write-Host "  -> $thunderstoreZip"
+
     if ($SkipBundle) {
         Write-Host '==> -SkipBundle: self-contained package skipped' -ForegroundColor Yellow
         Write-Host '==> SHA256' -ForegroundColor Cyan
-        Write-ChecksumManifest -Directory $OutputDir -Version $version -Files @($pluginZip)
+        Write-ChecksumManifest -Directory $OutputDir -Version $version -Files @($pluginZip, $thunderstoreZip)
         return
     }
 
     # ---------------- self-contained (Windows) package ----------------
     $bepInExWasProvided = -not [string]::IsNullOrWhiteSpace($BepInExZip)
     if (-not $bepInExWasProvided) {
-        $BepInExZip = Join-Path $work "BepInEx_x64_$bepInExVersion.0.zip"
-        Write-Host "==> Downloading BepInEx $bepInExVersion" -ForegroundColor Cyan
-        Invoke-WebRequest -Uri $bepInExUrl -OutFile $BepInExZip -UseBasicParsing
+        $cachedZip = Join-Path $root '.cache\BepInEx_x64_5.4.21.0.zip'
+        if (Test-Path -LiteralPath $cachedZip -PathType Leaf) {
+            $BepInExZip = $cachedZip
+            Write-Host '==> Using cached BepInEx 5.4.21 package' -ForegroundColor Cyan
+        }
+        else {
+            $BepInExZip = Join-Path $work "BepInEx_x64_$bepInExVersion.0.zip"
+            Write-Host "==> Downloading BepInEx $bepInExVersion" -ForegroundColor Cyan
+            Invoke-WebRequest -Uri $bepInExUrl -OutFile $BepInExZip -UseBasicParsing
+        }
     }
     Assert-File $BepInExZip
 
@@ -257,12 +311,29 @@ try {
     New-Item -ItemType Directory -Path $win -Force | Out-Null
     Expand-Archive -Path $BepInExZip -DestinationPath $win -Force
 
-    New-Item -ItemType Directory -Path (Join-Path $win 'BepInEx\plugins\SilksongCoop') -Force | Out-Null
-    New-Item -ItemType Directory -Path (Join-Path $win 'BepInEx\config') -Force | Out-Null
-    Copy-Item $modDll (Join-Path $win 'BepInEx\plugins\SilksongCoop\SilksongCoop.Mod.dll')
-    Copy-Item $coreDll (Join-Path $win 'BepInEx\plugins\SilksongCoop\SilksongCoop.Core.dll')
-    Copy-Item (Join-Path $root 'assets\com.silksong.coop.cfg') (Join-Path $win 'BepInEx\config')
-    Copy-ReleaseDocs $win
+    # Strip XML documentation files from BepInEx core
+    $coreXmls = Get-ChildItem -Path (Join-Path $win 'BepInEx\core') -Filter '*.xml' -File -ErrorAction SilentlyContinue
+    foreach ($xml in $coreXmls) {
+        Remove-Item -LiteralPath $xml.FullName -Force
+    }
+
+    # Remove duplicate BepInEx changelog if present
+    $bepChangelog = Join-Path $win 'changelog.txt'
+    if (Test-Path -LiteralPath $bepChangelog -PathType Leaf) {
+        Remove-Item -LiteralPath $bepChangelog -Force
+    }
+
+    # Ensure no active config exists in staging
+    $activeCfg = Join-Path $win 'BepInEx\config\com.silksong.coop.cfg'
+    if (Test-Path -LiteralPath $activeCfg -PathType Leaf) {
+        Remove-Item -LiteralPath $activeCfg -Force
+    }
+
+    # Copy mod plugin files into BepInEx/plugins/SilksongCoop
+    $winModDir = Join-Path $win 'BepInEx\plugins\SilksongCoop'
+    Copy-ModPluginFiles -DestinationDir $winModDir -Version $version -ModDllPath $modDll -CoreDllPath $coreDll -ModPdbPath $modPdb -CorePdbPath $corePdb
+
+    # Root of full ZIP contains only loader files (winhttp.dll, doorstop_config.ini, LICENSE, THIRD-PARTY-NOTICES.md, LICENSES/)
     Copy-Item (Join-Path $root 'LICENSE') $win
     Copy-Item (Join-Path $root 'THIRD-PARTY-NOTICES.md') $win
     Copy-Item (Join-Path $root 'LICENSES') (Join-Path $win 'LICENSES') -Recurse
@@ -272,7 +343,7 @@ try {
     Write-Host "  -> $fullZip"
 
     Write-Host '==> SHA256' -ForegroundColor Cyan
-    Write-ChecksumManifest -Directory $OutputDir -Version $version -Files @($pluginZip, $fullZip)
+    Write-ChecksumManifest -Directory $OutputDir -Version $version -Files @($pluginZip, $fullZip, $thunderstoreZip)
 }
 finally {
     Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue

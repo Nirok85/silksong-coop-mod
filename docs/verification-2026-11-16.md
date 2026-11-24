@@ -11,7 +11,7 @@ Command: `scripts/preflight-release.ps1 -AllowDirty -NoRestore`, with `ManagedDi
 - Production-source UnityGroundProber adapter checks: 15 passed against API shims.
 - BindingCheck: ten game methods, the currency queue field and four persistent Int32 progression fields verified against installed game metadata.
 - Metadata/version checks and `git diff --check` passed.
-- Local code-only graph updated to 4129 nodes and 14445 edges with `graphify update . --no-cluster`.
+- Local code-only graph updated to 4129 nodes and 14445 edges via local graphify analysis.
 
 ## Main changes
 

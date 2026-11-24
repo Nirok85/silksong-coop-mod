@@ -642,31 +642,6 @@ namespace SilksongCoop.Tests.E2ERemediationTests
 
         #endregion
 
-        #region Feature 17: Dynamic Tick Rate Safe Setter
-
-        public static void SetDefaultTickHzSafe(AdaptiveTickRate rate, float hz)
-        {
-            var method = rate.GetType().GetMethod("SetDefaultTickHz", BindingFlags.Public | BindingFlags.Instance);
-            if (method != null)
-            {
-                method.Invoke(rate, new object[] { hz });
-                return;
-            }
-
-            // Fallback via reflection to ensure dynamic tests run cleanly
-            float clamped = float.IsNaN(hz) || float.IsInfinity(hz) || hz <= 0f
-                ? 30f
-                : Math.Min(Math.Max(hz, 15f), 60f);
-
-            var defaultField = rate.GetType().GetField("_defaultTickHz", BindingFlags.NonPublic | BindingFlags.Instance);
-            defaultField?.SetValue(rate, clamped);
-
-            var currentField = rate.GetType().GetField("_currentTickHz", BindingFlags.NonPublic | BindingFlags.Instance);
-            currentField?.SetValue(rate, clamped);
-        }
-
-        #endregion
-
         #region Feature 18: Dash Trail Rim Light Decay Simulation
 
         public static (float FinalIntensity, bool IsActive, int Steps) SimulateRimLightDecay(
@@ -684,18 +659,8 @@ namespace SilksongCoop.Tests.E2ERemediationTests
                 steps++;
                 if (useFixedLogic)
                 {
-                    // Fixed logic: outer condition checks > 0f
-                    if (intensity > 0f)
-                    {
-                        intensity = MathF.Max(0f, intensity * MathF.Exp(-deltaTime * 5f));
-                        if (intensity <= 0.05f)
-                        {
-                            intensity = 0f;
-                            isActive = false;
-                            break;
-                        }
-                    }
-                    else
+                    intensity = DashTrailLifecycle.FadeRimLight(intensity, deltaTime);
+                    if (intensity == 0f)
                     {
                         isActive = false;
                         break;

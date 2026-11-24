@@ -1473,7 +1473,7 @@ namespace SilksongCoop.Tests.E2ERemediationTests
             var rate = new AdaptiveTickRate(30f);
             Assert.Equal(30f, rate.DefaultTickHz);
 
-            RemediationTestHarness.SetDefaultTickHzSafe(rate, 60f);
+            rate.SetDefaultTickHz(60f);
             Assert.Equal(60f, rate.DefaultTickHz);
             rate.Reset();
             Assert.Equal(60f, rate.CurrentTickHz);
@@ -1484,7 +1484,7 @@ namespace SilksongCoop.Tests.E2ERemediationTests
         public void F17_02_SetDefaultTickHz_ClampsToMin15Hz()
         {
             var rate = new AdaptiveTickRate(30f);
-            RemediationTestHarness.SetDefaultTickHzSafe(rate, 5f);
+            rate.SetDefaultTickHz(5f);
             Assert.Equal(15f, rate.DefaultTickHz);
             rate.Reset();
             Assert.Equal(15f, rate.CurrentTickHz);
@@ -1495,7 +1495,7 @@ namespace SilksongCoop.Tests.E2ERemediationTests
         public void F17_03_SetDefaultTickHz_ClampsToMax60Hz()
         {
             var rate = new AdaptiveTickRate(30f);
-            RemediationTestHarness.SetDefaultTickHzSafe(rate, 120f);
+            rate.SetDefaultTickHz(120f);
             Assert.Equal(60f, rate.DefaultTickHz);
             rate.Reset();
             Assert.Equal(60f, rate.CurrentTickHz);
@@ -1507,10 +1507,10 @@ namespace SilksongCoop.Tests.E2ERemediationTests
         {
             var rate = new AdaptiveTickRate(30f);
 
-            RemediationTestHarness.SetDefaultTickHzSafe(rate, float.NaN);
+            rate.SetDefaultTickHz(float.NaN);
             Assert.True(rate.DefaultTickHz >= 15f && rate.DefaultTickHz <= 60f);
 
-            RemediationTestHarness.SetDefaultTickHzSafe(rate, -10f);
+            rate.SetDefaultTickHz(-10f);
             Assert.True(rate.DefaultTickHz >= 15f && rate.DefaultTickHz <= 60f);
         }
 
@@ -1518,7 +1518,7 @@ namespace SilksongCoop.Tests.E2ERemediationTests
         public void F17_05_AdaptiveTickRate_AdjustsUnderHighRtt()
         {
             var rate = new AdaptiveTickRate(60f);
-            RemediationTestHarness.SetDefaultTickHzSafe(rate, 60f);
+            rate.SetDefaultTickHz(60f);
             rate.Reset();
 
             // Update with high RTT (300ms) across multiple ticks to adapt smoothly down

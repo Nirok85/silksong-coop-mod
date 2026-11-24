@@ -116,7 +116,7 @@ namespace SilksongCoop.Tests.E2ERemediationTests
 
             // Network tick rate operates adaptively
             var tickRate = new AdaptiveTickRate(30f);
-            RemediationTestHarness.SetDefaultTickHzSafe(tickRate, 45f);
+            tickRate.SetDefaultTickHz(45f);
 
             // 1. Client attacks unloaded boss across 3 hits
             accumulator.RecordHit(bossKey, 30, isDead: false);
@@ -359,7 +359,7 @@ namespace SilksongCoop.Tests.E2ERemediationTests
             var tickRate = new AdaptiveTickRate(30f);
 
             // Player changes setting in menu from 30 Hz to 60 Hz
-            RemediationTestHarness.SetDefaultTickHzSafe(tickRate, 60f);
+            tickRate.SetDefaultTickHz(60f);
             Assert.Equal(60f, tickRate.DefaultTickHz);
             tickRate.Reset();
             Assert.Equal(60f, tickRate.CurrentTickHz);
@@ -387,7 +387,7 @@ namespace SilksongCoop.Tests.E2ERemediationTests
             }
 
             // Network degrades: menu or system scales tick rate down to 15 Hz
-            RemediationTestHarness.SetDefaultTickHzSafe(tickRate, 15f);
+            tickRate.SetDefaultTickHz(15f);
             Assert.Equal(15f, tickRate.DefaultTickHz);
             tickRate.Reset();
             Assert.Equal(15f, tickRate.CurrentTickHz);

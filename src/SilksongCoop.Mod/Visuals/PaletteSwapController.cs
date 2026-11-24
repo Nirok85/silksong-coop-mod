@@ -19,6 +19,9 @@ namespace SilksongCoop.Mod.Visuals
         private Renderer[]? _renderers;
         private Material[][]? _cachedMaterials;
         private readonly Dictionary<Material, Material> _ownedMaterials = new();
+        private readonly HashSet<Material> _assignedMaterials = new();
+        private readonly List<Material> _retiredMaterials = new();
+        private bool _componentCacheDirty;
         private MaterialPropertyBlock? _propertyBlock;
         private bool _isPlayer2;
         private float _hueShift = PaletteSwapMath.Player2HueShift;
@@ -47,7 +50,16 @@ namespace SilksongCoop.Mod.Visuals
         private void CacheComponents()
         {
             _sprites = GetComponentsInChildren<tk2dSprite>(true);
+            var previousRenderers = _renderers;
             _renderers = GetComponentsInChildren<Renderer>(true);
+            if (previousRenderers != null)
+            {
+                foreach (var previous in previousRenderers)
+                    if (previous != null && Array.IndexOf(_renderers, previous) < 0)
+                        RestoreRendererMaterials(previous);
+            }
+
+            _assignedMaterials.Clear();
             _cachedMaterials = new Material[_renderers.Length][];
             for (int i = 0; i < _renderers.Length; i++)
             {
@@ -63,9 +75,15 @@ namespace SilksongCoop.Mod.Visuals
                 for (int m = 0; m < materials.Length; m++)
                 {
                     var source = materials[m];
-                    if (source == null || _ownedMaterials.ContainsKey(source)) continue;
+                    if (source == null) continue;
+                    if (_ownedMaterials.ContainsKey(source))
+                    {
+                        _assignedMaterials.Add(source);
+                        continue;
+                    }
                     var instance = new Material(source);
                     _ownedMaterials.Add(instance, source);
+                    _assignedMaterials.Add(instance);
                     materials[m] = instance;
                     changed = true;
                 }
@@ -73,6 +91,18 @@ namespace SilksongCoop.Mod.Visuals
                 if (changed) renderer.sharedMaterials = materials;
                 _cachedMaterials[i] = materials;
             }
+
+            // Equipment changes can replace both renderers and individual material slots.
+            foreach (var instance in _ownedMaterials.Keys)
+                if (!_assignedMaterials.Contains(instance))
+                    _retiredMaterials.Add(instance);
+            foreach (var instance in _retiredMaterials)
+            {
+                _ownedMaterials.Remove(instance);
+                if (instance != null) Destroy(instance);
+            }
+            _retiredMaterials.Clear();
+            _componentCacheDirty = false;
         }
 
         private void Start()
@@ -97,28 +127,30 @@ namespace SilksongCoop.Mod.Visuals
         private void OnDestroy()
         {
             if (_renderers != null)
-            {
                 foreach (var renderer in _renderers)
-                {
-                    if (renderer == null) continue;
-                    var materials = renderer.sharedMaterials;
-                    bool changed = false;
-                    for (int i = 0; i < materials.Length; i++)
-                    {
-                        if (materials[i] == null || !_ownedMaterials.TryGetValue(materials[i], out var original))
-                            continue;
-                        materials[i] = original;
-                        changed = true;
-                    }
-                    if (changed) renderer.sharedMaterials = materials;
-                }
-            }
+                    if (renderer != null) RestoreRendererMaterials(renderer);
 
             foreach (var instance in _ownedMaterials.Keys)
                 if (instance != null) Destroy(instance);
             _ownedMaterials.Clear();
             _cachedMaterials = null;
         }
+
+        private void RestoreRendererMaterials(Renderer renderer)
+        {
+            var materials = renderer.sharedMaterials;
+            bool changed = false;
+            for (int i = 0; i < materials.Length; i++)
+            {
+                if (materials[i] == null || !_ownedMaterials.TryGetValue(materials[i], out var original))
+                    continue;
+                materials[i] = original;
+                changed = true;
+            }
+            if (changed) renderer.sharedMaterials = materials;
+        }
+
+        private void OnTransformChildrenChanged() => _componentCacheDirty = true;
 
         private void LateUpdate()
         {
@@ -132,7 +164,12 @@ namespace SilksongCoop.Mod.Visuals
                 // Guard the periodic enforcement so it only runs if _isPlayer2 == true,
                 // completely avoiding redundant ApplyPaletteSwap() traversal on Player 1 every 30 frames.
                 bool periodicEnforce = _isPlayer2 && (Time.frameCount - _lastEnforceFrame >= EnforceIntervalFrames);
-                if (_needsUpdate || periodicEnforce)
+                if (_componentCacheDirty || periodicEnforce)
+                {
+                    CacheComponents();
+                    _needsUpdate = true;
+                }
+                if (_needsUpdate)
                 {
                     // Pick up runtime hue changes (settings slider) for every Player 2
                     // instance, including the remote clone that the slider cannot address.

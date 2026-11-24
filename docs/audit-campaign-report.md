@@ -1,7 +1,7 @@
 # Full Repository Audit Campaign Report
 
 Date: 2026-11-18  
-Repository: `D:/antigravity/silksong_coop_mod`  
+Repository: `<repo_root>`  
 HEAD: `a64ddc43b0df3e808a44025f94af88a767df14ac`  
 Working tree: dirty (existing in-progress changes preserved)  
 Protocol under review: v12  

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using SilksongCoop.Core.Visuals;
+using SilksongCoop.Mod.Settings;
 using UnityEngine;
 
 namespace SilksongCoop.Mod.Visuals
@@ -17,7 +18,9 @@ namespace SilksongCoop.Mod.Visuals
 
         private const float GhostEmissionInterval = 0.04f;
         private const float GhostFadeDuration = 0.22f;
-        private const int GhostPrewarmCount = 8;
+        private const int GhostPrewarmCount = 4;
+        private const int MaxGhostsTotal = 48;
+        private static int _allocatedGhosts;
 
         private tk2dSprite? _sourceSprite;
         private DashTrailLifecycle _lifecycle = new DashTrailLifecycle();
@@ -54,7 +57,7 @@ namespace SilksongCoop.Mod.Visuals
         public void Initialize(bool isPlayer2)
         {
             _isPlayer2 = isPlayer2;
-            PrewarmGhostPool();
+            if (IsTrailEnabled()) PrewarmGhostPool();
             UpdateRimLightColor();
         }
 
@@ -64,7 +67,7 @@ namespace SilksongCoop.Mod.Visuals
         /// <param name="isAirDash">True if this is an air dash, false for ground dash.</param>
         public void TriggerDash(bool isAirDash)
         {
-            if (!IsTrailEnabled()) return;
+            if (!isActiveAndEnabled || !IsTrailEnabled()) return;
             if (!_lifecycle.CanTriggerDash) return;
 
             _lifecycle.TriggerDash(isAirDash, _isPlayer2);
@@ -99,8 +102,18 @@ namespace SilksongCoop.Mod.Visuals
             // advancing the dash timers twice as fast. Never tick twice per frame.
             if (_lastUpdateFrame == Time.frameCount) return;
 
+            if (!isActiveAndEnabled) return;
             _lastUpdateFrame = Time.frameCount;
+            if (!IsTrailEnabled())
+            {
+                StopEffects();
+                return;
+            }
+
             ReapCompletedGhosts();
+            int budget = GhostBudget;
+            while (_ghostPool.Count > 0 && _ghostPool.Count + _activeGhosts.Count > budget)
+                DestroyGhost(_ghostPool.Dequeue());
             _lifecycle.Update(deltaTime, isGrounded, isWallSliding);
 
             if (_lifecycle.CurrentPhase == DashTrailPhase.Active)
@@ -117,10 +130,9 @@ namespace SilksongCoop.Mod.Visuals
             // Fix (Defect 18): Check intensity > 0f and cutoff threshold <= 0.05f to guarantee rim light completely shuts off.
             if (_rimLight != null && _rimLight.intensity > 0f)
             {
-                _rimLight.intensity = Mathf.Lerp(_rimLight.intensity, 0f, deltaTime * 5f);
-                if (_rimLight.intensity <= 0.05f)
+                _rimLight.intensity = DashTrailLifecycle.FadeRimLight(_rimLight.intensity, deltaTime);
+                if (_rimLight.intensity == 0f)
                 {
-                    _rimLight.intensity = 0f;
                     _rimLightObject?.SetActive(false);
                 }
             }
@@ -165,6 +177,13 @@ namespace SilksongCoop.Mod.Visuals
             return SilksongCoopPlugin.Instance?.EnablePlayer2DashTrailConfig?.Value ?? true;
         }
 
+        private static int GhostBudget => SilksongCoopPlugin.Instance?.QualityPresets?.CurrentLevel switch
+        {
+            QualityPresetManager.QualityLevel.Low => 4,
+            QualityPresetManager.QualityLevel.High => 12,
+            _ => 8
+        };
+
         private void EmitGhostAfterImage()
         {
             DashGhostInstance? ghost = null;
@@ -173,23 +192,16 @@ namespace SilksongCoop.Mod.Visuals
             {
                 if (_sourceSprite == null || _sourceSprite.Collection == null) return;
 
-                // Try to reuse a pooled ghost instance
+                if (_activeGhosts.Count >= GhostBudget) return;
 
-                if (_ghostPool.Count > 0)
-                {
+                while (ghost == null && _ghostPool.Count > 0)
                     ghost = _ghostPool.Dequeue();
-                    ghostGo = ghost.gameObject;
-                    if (ghostGo == null) return;
-                    ghostGo.SetActive(true);
-                }
-                else
-                {
-                    ghostGo = new GameObject($"DashGhost_{_isPlayer2}_{Time.frameCount}");
-                    // Keep every ghost that can enter the pool alive across scene loads,
-                    // matching the prewarmed instances.
-                    UnityEngine.Object.DontDestroyOnLoad(ghostGo);
-                    ghost = ghostGo.AddComponent<DashGhostInstance>();
-                }
+
+                if (ghost == null) ghost = CreateInactiveGhost();
+                if (ghost == null) return;
+                ghostGo = ghost.gameObject;
+                ghostGo.SetActive(true);
+
                 _activeGhosts.Add(ghost);
 
                 ghostGo.transform.position = transform.position;
@@ -247,7 +259,7 @@ namespace SilksongCoop.Mod.Visuals
             if (ghostGo == null) return;
 
             ghostGo.SetActive(false);
-            if (_ghostPool.Count < MaxPoolSize)
+            if (_ghostPool.Count + _activeGhosts.Count < GhostBudget)
             {
                 _ghostPool.Enqueue(ghost);
             }
@@ -262,7 +274,7 @@ namespace SilksongCoop.Mod.Visuals
             if (_ghostPoolPrewarmed) return;
             _ghostPoolPrewarmed = true;
 
-            int target = Math.Min(GhostPrewarmCount, MaxPoolSize);
+            int target = Math.Min(GhostPrewarmCount, GhostBudget - _activeGhosts.Count);
             while (_ghostPool.Count < target)
             {
                 var ghost = CreateInactiveGhost();
@@ -273,6 +285,7 @@ namespace SilksongCoop.Mod.Visuals
 
         private static DashGhostInstance? CreateInactiveGhost()
         {
+            if (_allocatedGhosts >= MaxGhostsTotal) return null;
             var ghostGo = new GameObject("DashGhost_Pooled");
             // Pooled ghosts are root objects and must survive a scene transition; otherwise
             // the pool would hold destroyed references after the controller's scene unloads.
@@ -281,6 +294,7 @@ namespace SilksongCoop.Mod.Visuals
             {
                 var ghost = ghostGo.AddComponent<DashGhostInstance>();
                 ghostGo.SetActive(false);
+                ghost.TrackAllocation();
                 return ghost;
             }
             catch (Exception ex)
@@ -338,34 +352,37 @@ namespace SilksongCoop.Mod.Visuals
             }
         }
 
+        private void OnDisable() => StopEffects();
+
+        private void StopEffects()
+        {
+            if (_rimLight != null && _rimLight.intensity != 0f)
+                _rimLight.intensity = 0f;
+            if (_rimLightObject != null && _rimLightObject.activeSelf)
+                _rimLightObject.SetActive(false);
+
+            _lifecycle.Reset();
+
+            while (_ghostPool.Count > 0)
+                DestroyGhost(_ghostPool.Dequeue());
+
+            foreach (var ghost in _activeGhosts)
+                DestroyGhost(ghost);
+            _activeGhosts.Clear();
+            _ghostPoolPrewarmed = false;
+        }
+
+        private static void DestroyGhost(DashGhostInstance? ghost)
+        {
+            if (ghost == null) return;
+            ghost.gameObject.SetActive(false);
+            Destroy(ghost.gameObject);
+        }
+
         private void OnDestroy()
         {
-            if (_rimLightObject != null)
-            {
-                Destroy(_rimLightObject);
-            }
-
-            // Clean up pooled ghosts
-            while (_ghostPool.Count > 0)
-            {
-                var ghost = _ghostPool.Dequeue();
-                if (ghost != null && ghost.gameObject != null)
-                {
-                    Destroy(ghost.gameObject);
-                }
-            }
-
-            // Ghosts that were still fading when the clone was destroyed (they are root
-            // objects, so Unity does not remove them with the clone).
-            for (int i = 0; i < _activeGhosts.Count; i++)
-            {
-                var ghost = _activeGhosts[i];
-                if (ghost != null && ghost.gameObject != null)
-                {
-                    Destroy(ghost.gameObject);
-                }
-            }
-            _activeGhosts.Clear();
+            StopEffects();
+            if (_rimLightObject != null) Destroy(_rimLightObject);
         }
 
         #endregion
@@ -379,6 +396,18 @@ namespace SilksongCoop.Mod.Visuals
             private float _duration;
             private float _elapsed;
             private bool _isActive;
+            private bool _counted;
+
+            public void TrackAllocation()
+            {
+                _counted = true;
+                _allocatedGhosts++;
+            }
+
+            private void OnDestroy()
+            {
+                if (_counted) _allocatedGhosts--;
+            }
 
             /// <summary>
             /// True once the fade has finished; the owning controller then returns the
@@ -442,6 +471,5 @@ namespace SilksongCoop.Mod.Visuals
         // Object pool for ghost instances to reduce GC pressure
         private readonly Queue<DashGhostInstance> _ghostPool = new Queue<DashGhostInstance>();
         private readonly List<DashGhostInstance> _activeGhosts = new List<DashGhostInstance>();
-        private const int MaxPoolSize = 20;
     }
 }

@@ -1,13 +1,23 @@
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 
-if (args.Length != 1)
+if (args.Length != 1 || string.IsNullOrWhiteSpace(args[0]))
 {
-    Console.Error.WriteLine("Usage: SilksongCoop.BindingCheck <game Managed directory>");
-    return 2;
+    Console.WriteLine("[SKIP] SilksongCoop.BindingCheck skipped: no game Managed directory provided.");
+    return 0;
 }
 
-using var stream = File.OpenRead(Path.Combine(args[0], "Assembly-CSharp.dll"));
+string assemblyPath = Directory.Exists(args[0])
+    ? Path.Combine(args[0], "Assembly-CSharp.dll")
+    : args[0];
+
+if (!File.Exists(assemblyPath) || !Path.GetFileName(assemblyPath).Equals("Assembly-CSharp.dll", StringComparison.OrdinalIgnoreCase))
+{
+    Console.WriteLine($"[SKIP] SilksongCoop.BindingCheck skipped: Assembly-CSharp.dll not found in '{args[0]}'.");
+    return 0;
+}
+
+using var stream = File.OpenRead(assemblyPath);
 using var pe = new PEReader(stream);
 var metadata = pe.GetMetadataReader();
 

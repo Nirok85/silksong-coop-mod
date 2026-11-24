@@ -306,7 +306,7 @@ namespace SilksongCoop.Tests.E2ERemediationTests
         public void Test_09_F17_x_F18_DynamicTickRate_With_DashTrailDecay()
         {
             var tickRate = new AdaptiveTickRate(30f);
-            RemediationTestHarness.SetDefaultTickHzSafe(tickRate, 60f);
+            tickRate.SetDefaultTickHz(60f);
             Assert.Equal(60f, tickRate.DefaultTickHz);
             tickRate.Reset();
             Assert.Equal(60f, tickRate.CurrentTickHz);
@@ -411,7 +411,7 @@ namespace SilksongCoop.Tests.E2ERemediationTests
         public void Test_14_F07_x_F17_EnemyAuthorityRenewal_With_DynamicTickRate()
         {
             var tickRate = new AdaptiveTickRate(30f);
-            RemediationTestHarness.SetDefaultTickHzSafe(tickRate, 15f); // Throttled to 15 Hz
+            tickRate.SetDefaultTickHz(15f); // Throttled to 15 Hz
 
             var syncService = new EnemySyncService();
             syncService.TryAcceptSnapshot(100, 80, dead: false, timestamp: 100);

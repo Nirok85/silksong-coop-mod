@@ -37,6 +37,13 @@ namespace SilksongCoop.Core.Visuals
         public const float DefaultDashTime = 0.25f;
         public const float DefaultDashCooldown = 0.40f;
 
+        /// <summary>Fades the dash rim light and snaps small residual values to zero.</summary>
+        public static float FadeRimLight(float intensity, float deltaTime)
+        {
+            float remaining = intensity + (0f - intensity) * Math.Clamp(deltaTime * 5f, 0f, 1f);
+            return remaining <= 0.05f ? 0f : remaining;
+        }
+
         private DashTrailPhase _phase = DashTrailPhase.Idle;
         private float _activeTime;
         private float _cooldownTime;

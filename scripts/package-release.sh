@@ -7,6 +7,7 @@
 # Produces in <output-dir> (default: dist/):
 #   SilksongCoop_v<version>.zip              -- Windows, self-contained (bundles BepInEx 5.4.21 x64)
 #   SilksongCoop_v<version>_plugin-only.zip  -- plugin DLLs only (Linux/macOS or existing BepInEx install)
+#   SilksongCoop_v<version>_Thunderstore.zip -- Thunderstore package (mod manager format)
 #
 # Optional environment variables:
 #   BEPINEX_ZIP     Path to a local BepInEx_x64_5.4.21.0.zip (skips the download)
@@ -38,13 +39,16 @@ if [ -n "${NUGET_CONFIG:-}" ]; then
 fi
 
 echo "==> Building $VERSION (Managed: $ManagedDir)"
-dotnet build "$ROOT/src/SilksongCoop.Mod/SilksongCoop.Mod.csproj" "${BUILD_ARGS[@]}" -p:TreatWarningsAsErrors=true
+dotnet build "$ROOT/SilksongCoop.sln" "${BUILD_ARGS[@]}" -p:TreatWarningsAsErrors=true
 
 MOD_BIN="$ROOT/src/SilksongCoop.Mod/bin/Release/netstandard2.1"
 CORE_BIN="$ROOT/src/SilksongCoop.Core/bin/Release/netstandard2.1"
-for f in "$MOD_BIN/SilksongCoop.Mod.dll" "$CORE_BIN/SilksongCoop.Core.dll"; do
+for f in "$MOD_BIN/SilksongCoop.Mod.dll" "$CORE_BIN/SilksongCoop.Core.dll" "$MOD_BIN/SilksongCoop.Mod.pdb" "$CORE_BIN/SilksongCoop.Core.pdb"; do
     [ -f "$f" ] || { echo "error: missing build output $f" >&2; exit 1; }
 done
+[ -f "$ROOT/assets/com.silksong.coop.cfg.example" ] || { echo "error: missing assets/com.silksong.coop.cfg.example" >&2; exit 1; }
+[ -f "$ROOT/assets/manifest.json" ] || { echo "error: missing assets/manifest.json" >&2; exit 1; }
+[ -f "$ROOT/assets/icon.png" ] || { echo "error: missing assets/icon.png" >&2; exit 1; }
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -53,28 +57,63 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd)"
 
+copy_mod_plugin_files() {
+    local dest="$1"
+    mkdir -p "$dest"
+    cp "$MOD_BIN/SilksongCoop.Mod.dll" "$CORE_BIN/SilksongCoop.Core.dll" "$dest/"
+    cp "$MOD_BIN/SilksongCoop.Mod.pdb" "$CORE_BIN/SilksongCoop.Core.pdb" "$dest/"
+    cp "$ROOT/assets/com.silksong.coop.cfg.example" "$dest/com.silksong.coop.cfg.example"
+    cp "$ROOT/README.md" "$dest/"
+    for doc in README.ru.md CHANGELOG.md; do
+        if [ -f "$ROOT/$doc" ]; then cp "$ROOT/$doc" "$dest/"; fi
+    done
+    if [ -f "$ROOT/assets/INSTALL.txt" ]; then
+        cp "$ROOT/assets/INSTALL.txt" "$dest/"
+        if sed --version >/dev/null 2>&1; then
+            sed -i "s/__VERSION__/$VERSION/g" "$dest/INSTALL.txt"
+        else
+            sed -i '' "s/__VERSION__/$VERSION/g" "$dest/INSTALL.txt"
+        fi
+    fi
+}
+
 # ---------------- plugin-only package ----------------
 PLUGIN="$WORK/plugin"
-mkdir -p "$PLUGIN/SilksongCoop"
-cp "$MOD_BIN/SilksongCoop.Mod.dll" "$CORE_BIN/SilksongCoop.Core.dll" "$PLUGIN/SilksongCoop/"
-cp "$ROOT/assets/com.silksong.coop.cfg" "$PLUGIN/"
-cp "$ROOT/README.md" "$PLUGIN/"
-cp "$ROOT/assets/INSTALL.txt" "$PLUGIN/"
-cp "$ROOT/LICENSE" "$ROOT/THIRD-PARTY-NOTICES.md" "$PLUGIN/"
-for doc in README.ru.md CHANGELOG.md ROADMAP.md; do
-    if [ -f "$ROOT/$doc" ]; then cp "$ROOT/$doc" "$PLUGIN/"; fi
-done
-if [ -d "$ROOT/docs" ]; then cp -r "$ROOT/docs" "$PLUGIN/"; fi
-cp -r "$ROOT/LICENSES" "$PLUGIN/"
-if sed --version >/dev/null 2>&1; then
-    sed -i "s/__VERSION__/$VERSION/g" "$PLUGIN/INSTALL.txt"
-else
-    sed -i '' "s/__VERSION__/$VERSION/g" "$PLUGIN/INSTALL.txt"
-fi
+PLUGIN_MOD_DIR="$PLUGIN/BepInEx/plugins/SilksongCoop"
+copy_mod_plugin_files "$PLUGIN_MOD_DIR"
+cp "$ROOT/LICENSE" "$ROOT/THIRD-PARTY-NOTICES.md" "$PLUGIN_MOD_DIR/"
+cp -r "$ROOT/LICENSES" "$PLUGIN_MOD_DIR/"
+
 PLUGIN_ZIP="$OUT_DIR/SilksongCoop_v${VERSION}_plugin-only.zip"
 rm -f "$PLUGIN_ZIP"
 (cd "$PLUGIN" && zip -qr "$PLUGIN_ZIP" .)
 echo "  -> $PLUGIN_ZIP"
+
+# ---------------- Thunderstore package ----------------
+TS="$WORK/thunderstore"
+TS_MOD_DIR="$TS/plugins/SilksongCoop"
+mkdir -p "$TS_MOD_DIR"
+
+cp "$MOD_BIN/SilksongCoop.Mod.dll" "$CORE_BIN/SilksongCoop.Core.dll" "$TS_MOD_DIR/"
+cp "$MOD_BIN/SilksongCoop.Mod.pdb" "$CORE_BIN/SilksongCoop.Core.pdb" "$TS_MOD_DIR/"
+cp "$ROOT/assets/com.silksong.coop.cfg.example" "$TS_MOD_DIR/com.silksong.coop.cfg.example"
+
+cp "$ROOT/assets/manifest.json" "$TS/manifest.json"
+if command -v python3 >/dev/null 2>&1; then
+    python3 -c "import json, sys; p=sys.argv[1]; v=sys.argv[2]; data=json.load(open(p)); data['version_number']=v; json.dump(data, open(p, 'w'), indent=2)" "$TS/manifest.json" "$VERSION"
+else
+    sed -i "s/\"version_number\": *\"[^\"]*\"/\"version_number\": \"$VERSION\"/" "$TS/manifest.json"
+fi
+
+cp "$ROOT/assets/icon.png" "$TS/icon.png"
+cp "$ROOT/README.md" "$TS/README.md"
+cp "$ROOT/CHANGELOG.md" "$TS/CHANGELOG.md"
+cp "$ROOT/LICENSE" "$TS/LICENSE"
+
+TS_ZIP="$OUT_DIR/SilksongCoop_v${VERSION}_Thunderstore.zip"
+rm -f "$TS_ZIP"
+(cd "$TS" && zip -qr "$TS_ZIP" .)
+echo "  -> $TS_ZIP"
 
 hash_files() {
     if command -v sha256sum >/dev/null 2>&1; then
@@ -84,16 +123,16 @@ hash_files() {
     fi
 }
 
-write_plugin_manifest() {
+write_bundle_skipped_manifest() {
     HASH_FILE="$OUT_DIR/SilksongCoop_v${VERSION}_SHA256SUMS.txt"
-    (cd "$OUT_DIR" && hash_files "SilksongCoop_v${VERSION}_plugin-only.zip" > "$HASH_FILE")
+    (cd "$OUT_DIR" && hash_files "SilksongCoop_v${VERSION}_plugin-only.zip" "SilksongCoop_v${VERSION}_Thunderstore.zip" > "$HASH_FILE")
     cat "$HASH_FILE"
 }
 
 if [ "${SKIP_BUNDLE:-0}" = "1" ]; then
     echo "==> SKIP_BUNDLE=1 — skipping self-contained package"
     echo "==> SHA256"
-    write_plugin_manifest
+    write_bundle_skipped_manifest
     exit 0
 fi
 
@@ -104,8 +143,12 @@ if [ -n "${BEPINEX_ZIP:-}" ] && [ -z "${BEPINEX_SHA256:-}" ] && [ "${ALLOW_UNPIN
     exit 1
 fi
 
-BEPINEX_SRC="${BEPINEX_ZIP:-$WORK/bepinex.zip}"
-if [ -z "${BEPINEX_ZIP:-}" ]; then
+BEPINEX_SRC="${BEPINEX_ZIP:-}"
+if [ -z "$BEPINEX_SRC" ] && [ -f "$ROOT/.cache/BepInEx_x64_${BEPINEX_VERSION}.0.zip" ]; then
+    BEPINEX_SRC="$ROOT/.cache/BepInEx_x64_${BEPINEX_VERSION}.0.zip"
+    echo "==> Using cached BepInEx $BEPINEX_VERSION"
+elif [ -z "$BEPINEX_SRC" ]; then
+    BEPINEX_SRC="$WORK/bepinex.zip"
     echo "==> Downloading BepInEx $BEPINEX_VERSION"
     curl -sSL --fail --retry 3 -o "$BEPINEX_SRC" "$BEPINEX_URL"
 fi
@@ -155,16 +198,24 @@ with zipfile.ZipFile(archive_path) as archive:
         seen.add(key)
     archive.extractall(pathlib.Path(destination))
 PYZIP
-mkdir -p "$WIN/BepInEx/plugins/SilksongCoop" "$WIN/BepInEx/config"
-cp "$MOD_BIN/SilksongCoop.Mod.dll" "$CORE_BIN/SilksongCoop.Core.dll" "$WIN/BepInEx/plugins/SilksongCoop/"
-cp "$ROOT/assets/com.silksong.coop.cfg" "$WIN/BepInEx/config/"
-cp "$ROOT/README.md" "$WIN/"
+
+# Strip XML documentation files from BepInEx core
+rm -f "$WIN/BepInEx/core/"*.xml 2>/dev/null || true
+
+# Remove duplicate BepInEx changelog if present
+rm -f "$WIN/changelog.txt" 2>/dev/null || true
+
+# Ensure no active config exists in staging
+rm -f "$WIN/BepInEx/config/com.silksong.coop.cfg" 2>/dev/null || true
+
+# Copy mod plugin files into BepInEx/plugins/SilksongCoop
+WIN_MOD_DIR="$WIN/BepInEx/plugins/SilksongCoop"
+copy_mod_plugin_files "$WIN_MOD_DIR"
+
+# Root of full ZIP contains only loader files (winhttp.dll, doorstop_config.ini, LICENSE, THIRD-PARTY-NOTICES.md, LICENSES/)
 cp "$ROOT/LICENSE" "$ROOT/THIRD-PARTY-NOTICES.md" "$WIN/"
-for doc in README.ru.md CHANGELOG.md ROADMAP.md; do
-    if [ -f "$ROOT/$doc" ]; then cp "$ROOT/$doc" "$WIN/"; fi
-done
-if [ -d "$ROOT/docs" ]; then cp -r "$ROOT/docs" "$WIN/"; fi
 cp -r "$ROOT/LICENSES" "$WIN/"
+
 FULL_ZIP="$OUT_DIR/SilksongCoop_v${VERSION}.zip"
 rm -f "$FULL_ZIP"
 (cd "$WIN" && zip -qr "$FULL_ZIP" .)
@@ -172,7 +223,7 @@ echo "  -> $FULL_ZIP"
 
 echo "==> SHA256"
 HASH_FILE="$OUT_DIR/SilksongCoop_v${VERSION}_SHA256SUMS.txt"
-(cd "$OUT_DIR" && hash_files "SilksongCoop_v${VERSION}.zip" "SilksongCoop_v${VERSION}_plugin-only.zip" > "$HASH_FILE")
+(cd "$OUT_DIR" && hash_files "SilksongCoop_v${VERSION}.zip" "SilksongCoop_v${VERSION}_plugin-only.zip" "SilksongCoop_v${VERSION}_Thunderstore.zip" > "$HASH_FILE")
 cat "$HASH_FILE"
 
 echo "==> Done"

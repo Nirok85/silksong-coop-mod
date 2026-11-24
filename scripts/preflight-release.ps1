@@ -143,16 +143,18 @@ else {
             '-c', 'Release',
             '-p:TreatWarningsAsErrors=true'
         )
-        # These projects are separate from the game-dependent solution.
+        # These projects are integrated into SilksongCoop.sln.
         if ($NoRestore) {
             $runtimeCheckArgs += '--no-restore'
-            Write-Host "  [note] $checkProject must be restored before using -NoRestore." -ForegroundColor Yellow
         }
         & dotnet @runtimeCheckArgs
         if ($LASTEXITCODE -ne 0) {
             $runtimeChecksSucceeded = $false
             $failures.Add("$checkProject failed with exit code $LASTEXITCODE")
             Write-Host "  [FAIL] $checkProject failed" -ForegroundColor Red
+        }
+        else {
+            Write-Host "  [ok]   $checkProject passed" -ForegroundColor Green
         }
     }
     if ($coreTestsSucceeded -and $runtimeChecksSucceeded) {
@@ -161,13 +163,24 @@ else {
 }
 
 if ($buildSucceeded) {
-    if ([string]::IsNullOrWhiteSpace($env:ManagedDir)) {
-        Write-Warning 'Game binding metadata check skipped because ManagedDir is not set. This preflight result does not verify game-assembly bindings.'
+    Write-Host '==> Game binding metadata' -ForegroundColor Cyan
+    $bindingArgs = @('run', '--project', (Join-Path $root 'tools/SilksongCoop.BindingCheck/SilksongCoop.BindingCheck.csproj'), '-c', 'Release')
+    if ($NoRestore) { $bindingArgs += '--no-restore' }
+    if (-not [string]::IsNullOrWhiteSpace($env:ManagedDir)) {
+        $bindingArgs += @('--', $env:ManagedDir)
+    }
+    $bindingCheckOutput = & dotnet @bindingArgs 2>&1
+    $bindingExitCode = $LASTEXITCODE
+    $bindingCheckOutput | ForEach-Object { Write-Host "  $_" }
+    if ($bindingExitCode -ne 0) {
+        $failures.Add('game binding metadata check failed')
+        Write-Host '  [FAIL] game binding metadata check failed' -ForegroundColor Red
+    }
+    elseif ($bindingCheckOutput -match '\[SKIP\]') {
+        Write-Host '  [skip] game binding metadata check skipped' -ForegroundColor Yellow
     }
     else {
-        Write-Host '==> Game binding metadata' -ForegroundColor Cyan
-        & dotnet run --project (Join-Path $root 'tools/SilksongCoop.BindingCheck') -c Release -- $env:ManagedDir
-        if ($LASTEXITCODE -ne 0) { $failures.Add('game binding metadata check failed') }
+        Write-Host '  [ok]   game binding metadata check passed' -ForegroundColor Green
     }
 }
 

@@ -63,3 +63,7 @@ BenchmarkDotNet.Artifacts/
 
 # Graphify generated output
 graphify-out/
+
+# Untracked backup / historical tree
+source_files/
+

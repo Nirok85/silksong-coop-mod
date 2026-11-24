@@ -77,81 +77,54 @@ namespace SilksongCoop.Mod.Revive
         {
             try
             {
-                // Determine hero collider extents
                 var hero = HeroController.instance;
-                if (hero == null || !TryGetHeroBounds(hero, out Bounds bodyBounds))
+                if (!IsFinite(partnerX) || !IsFinite(partnerY) ||
+                    hero == null || !TryGetHeroBounds(hero, out Bounds bodyBounds))
                 {
                     safeX = partnerX;
                     safeY = partnerY;
                     return false;
                 }
+
                 Vector2 bodyOffset = (Vector2)(bodyBounds.center - hero.transform.position);
                 Vector2 bodySize = bodyBounds.size;
                 float extentsY = bodySize.y * 0.5f;
 
-                // Probe candidate offsets in priority sequence
                 foreach (float lateralOffset in SafeGroundSolver.CandidateOffsets)
                 {
-                    Vector2 rayOrigin = new Vector2(partnerX + lateralOffset, partnerY + SafeGroundSolver.ProbeRayOriginYOffset);
-                    int hitCount = QueryGroundHits(rayOrigin);
-                    if (hitCount < 0) continue;
+                    var origin = new Vector2(partnerX + lateralOffset, partnerY + SafeGroundSolver.ProbeRayOriginYOffset);
+                    if (!TryFindSupport(origin, SafeGroundSolver.ProbeDistance, hero.transform, out var ground))
+                        continue;
 
-                    RaycastHit2D closestHit = default;
-                    float closestDist = float.MaxValue;
-                    bool foundHit = false;
-
-                    for (int i = 0; i < hitCount; i++)
+                    float bodyCenterY = ground.y + extentsY + 0.01f;
+                    if (IsAreaFreeOfHazards(ground.x, bodyCenterY, bodySize))
                     {
-                        var hit = _hitBuffer[i];
-                        if (hit.collider == null || hit.collider.isTrigger || IsHeroCollider(hit.collider, hero.transform)) continue;
-
-                        // Ensure surface slope is climbable (<= 45 degrees)
-                        if (hit.normal.y < SafeGroundSolver.MinGroundNormalY) continue;
-
-                        // Screen against environmental hazards
-                        if (IsHazardCollider(hit.collider)) continue;
-
-                        if (hit.distance < closestDist)
-                        {
-                            closestDist = hit.distance;
-                            closestHit = hit;
-                            foundHit = true;
-                        }
-                    }
-
-                    if (foundHit)
-                    {
-                        float bodyCenterX = closestHit.point.x;
-                        float bodyCenterY = closestHit.point.y + extentsY + 0.01f;
-                        float candidateX = bodyCenterX - bodyOffset.x;
-                        float candidateY = bodyCenterY - bodyOffset.y;
-
-                        // Clearance validation: verify candidate point doesn't intersect lethal hazard triggers
-                        if (IsAreaFreeOfHazards(bodyCenterX, bodyCenterY, bodySize))
-                        {
-                            safeX = candidateX;
-                            safeY = candidateY;
-                            return true;
-                        }
+                        safeX = ground.x - bodyOffset.x;
+                        safeY = bodyCenterY - bodyOffset.y;
+                        return true;
                     }
                 }
 
-                // Safe ground search failed across all candidate offsets.
-                // Check if HeroController / PlayerData maintains a valid, hazard-free hazardRespawnLocation fallback.
+                // A remembered hazard respawn point may have lost its support (for
+                // example, a moving platform). Verify the floor and the final body box.
                 if (TryGetHazardRespawnLocation(hero, out Vector3 hazardLoc) &&
-                    float.IsFinite(hazardLoc.x) && float.IsFinite(hazardLoc.y) &&
+                    IsFinite(hazardLoc.x) && IsFinite(hazardLoc.y) &&
                     (hazardLoc.x != 0f || hazardLoc.y != 0f))
                 {
-                    float hzBodyCenterX = hazardLoc.x + bodyOffset.x;
-                    float hzBodyCenterY = hazardLoc.y + bodyOffset.y;
-                    if (IsAreaFreeOfHazards(hzBodyCenterX, hzBodyCenterY, bodySize))
+                    float centerX = hazardLoc.x + bodyOffset.x;
+                    float centerY = hazardLoc.y + bodyOffset.y;
+                    float feetY = centerY - extentsY;
+                    const float supportTolerance = 0.12f;
+                    if (TryFindSupport(new Vector2(centerX, feetY + 0.02f), supportTolerance,
+                            hero.transform, out var floor) &&
+                        floor.y <= feetY + 0.01f &&
+                        IsAreaFreeOfHazards(centerX, centerY, bodySize))
                     {
                         safeX = hazardLoc.x;
                         safeY = hazardLoc.y;
                         return true;
                     }
                 }
-
                 // Safe ground search failed across all candidate offsets and fallback.
                 // Caller cascades to bench respawn fallback rather than using unverified coordinates.
                 safeX = partnerX;
@@ -269,12 +242,33 @@ namespace SilksongCoop.Mod.Revive
 
         private static bool IsFinite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
 
-        private int QueryGroundHits(Vector2 origin)
+        private bool TryFindSupport(Vector2 origin, float distance, Transform hero, out Vector2 ground)
+        {
+            ground = default;
+            int hitCount = QueryGroundHits(origin, distance);
+            float closest = float.PositiveInfinity;
+            for (int i = 0; i < hitCount; i++)
+            {
+                var hit = _hitBuffer[i];
+                if (hit.collider == null || hit.collider.isTrigger || IsHeroCollider(hit.collider, hero) ||
+                    !IsFinite(hit.distance) || hit.distance <= 0f || hit.distance >= closest ||
+                    !IsFinite(hit.normal.y) || hit.normal.y < SafeGroundSolver.MinGroundNormalY ||
+                    !IsFinite(hit.point.x) || !IsFinite(hit.point.y) || IsHazardCollider(hit.collider))
+                    continue;
+
+                closest = hit.distance;
+                ground = hit.point;
+            }
+            if (hitCount > 0) Array.Clear(_hitBuffer, 0, hitCount);
+            return !float.IsPositiveInfinity(closest);
+        }
+
+        private int QueryGroundHits(Vector2 origin, float distance)
         {
             while (true)
             {
                 int count = Physics2D.RaycastNonAlloc(origin, Vector2.down, _hitBuffer,
-                    SafeGroundSolver.ProbeDistance, GroundLayerMask);
+                    distance, GroundLayerMask);
                 if (count < _hitBuffer.Length) return count;
                 if (_hitBuffer.Length >= MaxRayBufferSize)
                 {

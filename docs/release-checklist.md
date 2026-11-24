@@ -39,7 +39,7 @@
 
 ## Smoke tests (manual)
 
-Record game version, mod version, release commit SHA, OS, transport and pass/fail for every run.
+Record game version, mod version, release commit SHA, OS, transport and pass/fail for every run. Use the [candidate verification matrix](stability-plan-verification-2026-11-23.md) as a template, including a status for blocked runs.
 
 - [ ] Host + client connect (UDP and Steam).
 - [ ] Version mismatch rejected.

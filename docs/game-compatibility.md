@@ -17,6 +17,8 @@ still needs a visual in-game check; see the [release checklist](release-checklis
 - Missing Steamworks → the Steam transport reports itself unavailable and logs why;
   UDP remains usable.
 
+The [stability candidate report](stability-plan-verification-2026-11-23.md) records the November 23, 2026 run against game 1.0.30000 and the remaining Steam/Unity checks.
+
 ## Not implemented
 
 There is no per-patch `Harmony` target report: the mod does not verify that each

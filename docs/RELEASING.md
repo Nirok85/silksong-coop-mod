@@ -108,7 +108,7 @@ bash scripts/package-release.sh dist
 On Windows the same archives are produced by:
 
 ```powershell
-pwsh ./scripts/package-release.ps1 -ManagedDir "D:\SteamLibrary\steamapps\common\Hollow Knight Silksong\Hollow Knight Silksong_Data\Managed" -BepInExSha256 <pinned-hash>
+pwsh ./scripts/package-release.ps1 -ManagedDir "<game_dir>\Hollow Knight Silksong_Data\Managed" -BepInExSha256 <pinned-hash>
 ```
 
 `-OutputDir` is optional; when the script is launched with `powershell -File` and
@@ -119,8 +119,18 @@ Produces, with the version read from `SilksongCoop.Mod.csproj`:
 | File | Contents |
 |---|---|
 | `dist/SilksongCoop_vX.Y.Z.zip` | Windows, self-contained (BepInEx 5.4.21 x64 bundled) + docs/licenses |
-| `dist/SilksongCoop_vX.Y.Z_plugin-only.zip` | the two DLLs + config + licenses + docs |
-| `dist/SilksongCoop_vX.Y.Z_SHA256SUMS.txt` | hashes of both archives |
+| `dist/SilksongCoop_vX.Y.Z_plugin-only.zip` | the two DLLs + config example + licenses + docs in `BepInEx/plugins/SilksongCoop/` |
+| `dist/SilksongCoop_vX.Y.Z_Thunderstore.zip` | Thunderstore / r2modman / Gale mod manager package (`manifest.json`, `icon.png`, docs in root; DLLs, PDBs, config example in `plugins/SilksongCoop/`) |
+| `dist/SilksongCoop_vX.Y.Z_SHA256SUMS.txt` | hashes of all three archives |
+
+### Thunderstore Package Details
+
+The Thunderstore archive (`SilksongCoop_vX.Y.Z_Thunderstore.zip`) is built specifically for mod managers (Thunderstore, r2modman, Gale):
+- **Root files**: `manifest.json`, `icon.png`, `README.md`, `CHANGELOG.md`, `LICENSE`.
+- **Mod files**: `plugins/SilksongCoop/SilksongCoop.Mod.dll`, `plugins/SilksongCoop/SilksongCoop.Core.dll`, matching `.pdb` symbols, and `com.silksong.coop.cfg.example`.
+- **Prohibited files**: No loader binaries (`winhttp.dll`, `doorstop_config.ini`), no `BepInEx/` directory, and no active `com.silksong.coop.cfg`.
+- **Manifest schema**: Follows the Thunderstore JSON schema (`name`: `"SilksongCoop"`, `version_number`: dynamically matched from `SilksongCoop.Mod.csproj`, `website_url`, `description` <= 250 characters, `dependencies`: `["BepInEx-BepInExPack-5.4.2100"]`).
+- **Icon**: Square 256×256 pixels PNG (< 256 KB).
 
 The script downloads BepInEx unless `BEPINEX_ZIP` points at a local copy;
 `SKIP_BUNDLE=1` builds only the plugin-only package. A caller-provided archive
@@ -138,7 +148,7 @@ pwsh ./scripts/verify-artifacts.ps1 -Version X.Y.Z
 # If artifacts were written elsewhere, pass -Directory <artifact-directory>.
 ```
 
-The script checks both hashes, both DLLs, the BepInEx injector files and rejects
+The script checks all three archive hashes, all DLLs and PDBs, the Thunderstore manifest schema and 256x256 icon, the BepInEx injector files, ensures no active config or loader files pollute the packages, and rejects
 archives that accidentally contain proprietary game assemblies. It reads `dist/`
 by default and refuses a `-Version` that does not match the version in
 `src/SilksongCoop.Mod/SilksongCoop.Mod.csproj`.
@@ -172,6 +182,7 @@ pwsh ./scripts/release-notes.ps1 -Version X.Y.Z -OutputPath dist/X.Y.Z/release-n
 gh release create vX.Y.Z \
   dist/SilksongCoop_vX.Y.Z.zip \
   dist/SilksongCoop_vX.Y.Z_plugin-only.zip \
+  dist/SilksongCoop_vX.Y.Z_Thunderstore.zip \
   dist/SilksongCoop_vX.Y.Z_SHA256SUMS.txt \
   --title "Silksong Co-op Mod vX.Y.Z — <headline>" \
   --notes-file /tmp/notes.md

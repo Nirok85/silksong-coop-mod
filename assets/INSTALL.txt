@@ -7,11 +7,20 @@ Linux/macOS and installed BepInEx from the Unix package.
 
 Install
 -------
-1. Copy the "SilksongCoop" folder into:   <game>/BepInEx/plugins/
+1. Extract or copy the "BepInEx" folder directly into your game root directory:
    Result: <game>/BepInEx/plugins/SilksongCoop/SilksongCoop.Mod.dll
-                                          /SilksongCoop.Core.dll
-2. (Optional) Copy com.silksong.coop.cfg into <game>/BepInEx/config/
-   The file is generated automatically on first launch with default values.
+                                              /SilksongCoop.Core.dll
+                                              /SilksongCoop.Mod.pdb
+                                              /SilksongCoop.Core.pdb
+                                              /com.silksong.coop.cfg.example
+
+2. Configuration:
+   BepInEx automatically generates <game>/BepInEx/config/com.silksong.coop.cfg
+   on first launch with default values.
+   Existing user configurations are preserved across updates and will not be overwritten.
+   An example reference template is provided at:
+   <game>/BepInEx/plugins/SilksongCoop/com.silksong.coop.cfg.example
+
 3. Launch the game. Verify BepInEx/LogOutput.log contains:
    "Initializing Silksong Co-op Multiplayer v__VERSION__..."
 

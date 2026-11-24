@@ -1,11 +1,11 @@
 # TEST_READY — SilksongCoop Comprehensive E2E Regression Suite
 
 **Publication Date**: 2026-11-18  
-**Author**: E2E Test Suite Architect & Writer (`teamwork_test_writer_e2e`)  
+**Author**: E2E Test Suite Architect & Writer  
 **Status**: **READY — 100% VERIFIED PASSING**  
-**Working Directory**: `D:\antigravity\silksong_coop_mod`  
-**Solution**: `D:\antigravity\silksong_coop_mod\SilksongCoop.sln`  
-**Test Project**: `D:\antigravity\silksong_coop_mod\tests\SilksongCoop.Tests\SilksongCoop.Tests.csproj`
+**Working Directory**: `<repo_root>`  
+**Solution**: `SilksongCoop.sln`  
+**Test Project**: `tests/SilksongCoop.Tests/SilksongCoop.Tests.csproj`
 
 ---
 
@@ -15,7 +15,7 @@
 The entire regression suite (baseline test harness + 4-tier defect remediation suite) is executed via the standard .NET test runner:
 
 ```powershell
-dotnet test D:\antigravity\silksong_coop_mod\SilksongCoop.sln --configuration Release
+dotnet test SilksongCoop.sln --configuration Release
 ```
 
 ### Execution Semantics & Exit Invariants
@@ -30,7 +30,7 @@ dotnet test D:\antigravity\silksong_coop_mod\SilksongCoop.sln --configuration Re
 ## 2. Test Execution Results
 
 ```
-Тестовый запуск для D:\antigravity\silksong_coop_mod\tests\SilksongCoop.Tests\bin\Release\net8.0\SilksongCoop.Tests.dll (.NETCoreApp,Version=v8.0)
+Тестовый запуск для tests/SilksongCoop.Tests/bin/Release/net8.0/SilksongCoop.Tests.dll (.NETCoreApp,Version=v8.0)
 Общее количество тестовых файлов (1), соответствующих указанному шаблону.
 
 Пройден!   : не пройдено     0, пройдено  1748, пропущено     0, всего  1748, длительность 6 s. - SilksongCoop.Tests.dll (net8.0)
@@ -51,7 +51,7 @@ dotnet test D:\antigravity\silksong_coop_mod\SilksongCoop.sln --configuration Re
 ## 3. 4-Tier Defect Remediation Coverage
 
 ### Tier Breakdown
-- **Tier 1 (Category-Partition Functional Tests)**: 125 tests. Exactly 5 happy-path and partition tests for each of the 25 defect remediation features defined in `ORIGINAL_REQUEST.md`.
+- **Tier 1 (Category-Partition Functional Tests)**: 125 tests. Exactly 5 happy-path and partition tests for each of the 25 defect remediation features defined in project specifications.
 - **Tier 2 (Boundary Value & Invariant Error Tests)**: 125 tests. Exactly 5 boundary, negative input, buffer limit, and error-path tests for each of the 25 defect remediation features.
 - **Tier 3 (Pairwise Cross-Feature Tests)**: 8 tests (P01 through P08). Rigorously verifies multi-subsystem concurrency, atomic CAS synchronization, and race condition immunity across interacting features.
 - **Tier 4 (Real-World Application Scenarios)**: 5 tests (S01 through S05). Simulates complete cooperative gameplay sequences including multi-client boss battles, hazard deaths with safe ground revivals, simultaneous team wipes with atomic deduplication, mid-session disconnects with state catch-up, and extreme network degradation.
@@ -92,12 +92,8 @@ dotnet test D:\antigravity\silksong_coop_mod\SilksongCoop.sln --configuration Re
 
 ## 5. Artifact Summary
 
-1. `TEST_INFRA.md`:
-   - Primary: `D:\antigravity\silksong_coop_mod\TEST_INFRA.md`
-   - State mirror: `C:\Users\rfrdf\.gemini\antigravity\scratch\teamwork\d2cb1bbc-b29d-442a-82f5-7cc78f96b82f\.agents\teamwork\TEST_INFRA.md`
-2. `TEST_READY.md`:
-   - Primary: `D:\antigravity\silksong_coop_mod\TEST_READY.md`
-   - State mirror: `C:\Users\rfrdf\.gemini\antigravity\scratch\teamwork\d2cb1bbc-b29d-442a-82f5-7cc78f96b82f\.agents\teamwork\TEST_READY.md`
+1. `TEST_INFRA.md`: `TEST_INFRA.md`
+2. `TEST_READY.md`: `TEST_READY.md`
 3. Test Code (`tests/SilksongCoop.Tests/DefectRemediationTiers/`):
    - `DefectTestHarness.cs` (12 harness tests + headless doubles)
    - `Tier1_DefectFeatureTests.cs` (125 tests)
@@ -113,13 +109,13 @@ To verify the test suite independently:
 
 ```powershell
 # 1. Clean build solution
-dotnet build D:\antigravity\silksong_coop_mod\SilksongCoop.sln --configuration Release
+dotnet build SilksongCoop.sln --configuration Release
 
 # 2. Run entire regression test suite (1748 tests)
-dotnet test D:\antigravity\silksong_coop_mod\SilksongCoop.sln --configuration Release
+dotnet test SilksongCoop.sln --configuration Release
 
 # 3. Run defect remediation tiers specifically
-dotnet test D:\antigravity\silksong_coop_mod\SilksongCoop.sln --configuration Release --filter "FullyQualifiedName~DefectRemediationTiers"
+dotnet test SilksongCoop.sln --configuration Release --filter "FullyQualifiedName~DefectRemediationTiers"
 ```
 
 All commands must exit with code `0`, with `0 failed`, `0 skipped`, and `1748 passed`.

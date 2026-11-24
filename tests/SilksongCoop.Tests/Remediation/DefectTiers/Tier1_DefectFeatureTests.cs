@@ -18,7 +18,7 @@ namespace SilksongCoop.Tests.DefectRemediationTiers
 {
     /// <summary>
     /// Tier 1: Category-Partition Functional Feature Tests.
-    /// Covers all 25 features/defect remediations from ORIGINAL_REQUEST.md (CRIT-01 through ARCH-03).
+    /// Covers all 25 features/defect remediations from project specifications (CRIT-01 through ARCH-03).
     /// Each feature includes at least 5 isolated happy-path / equivalence-partition tests (Total: 125 tests).
     /// </summary>
     public class Tier1DefectFeatureTests

@@ -1,0 +1,182 @@
+<?xml version="1.0" encoding="utf-8"?>
+<translations language="ru">
+  <!-- Notifications and HUD -->
+  <text key="Network diagnostics: ON (F10 - co-op menu)">Диагностика сети: ВКЛ (F10 — меню коопа)</text>
+  <text key="Network diagnostics: OFF">Диагностика сети: ВЫКЛ</text>
+  <text key="Press F10 for the co-op menu. F11 shows network diagnostics.">F10 — меню коопа, F11 — диагностика сети.</text>
+  <text key="Partner">Напарник</text>
+  <text key="Partner online">Напарник в сети</text>
+  <text key="Load a save to start co-op">Загрузите сохранение для кооператива</text>
+  <text key="Waiting for partner's save">Ожидание сохранения напарника</text>
+  <text key="Synchronizing shared wallet">Синхронизация общего кошелька</text>
+  <text key="Sending initial state">Отправка начального состояния</text>
+  <text key="Initial state queued">Начальное состояние в очереди</text>
+  <text key="Waiting for partner...">Ожидание напарника...</text>
+  <text key="Hosting: {0}">Хостинг: {0}</text>
+  <text key="Hosting (waiting for partner...)">Хостинг (ожидание напарника...)</text>
+  <text key="Connecting...">Подключение...</text>
+  <text key="SPECTATING {0}">НАБЛЮДЕНИЕ: {0}</text>
+  <text key="Reviving beside partner in &lt;color=#D4A843&gt;&lt;b&gt;{0}s&lt;/b&gt;&lt;/color&gt;">Возрождение рядом с напарником через &lt;color=#D4A843&gt;&lt;b&gt;{0} с&lt;/b&gt;&lt;/color&gt;</text>
+  <text key="Partner is in another room — reviving at the last bench in &lt;color=#D4A843&gt;&lt;b&gt;{0}s&lt;/b&gt;&lt;/color&gt;">Напарник в другой комнате — возрождение у последней скамейки через &lt;color=#D4A843&gt;&lt;b&gt;{0} с&lt;/b&gt;&lt;/color&gt;</text>
+  <text key="Partner revived at the last bench.">Напарник возродился у последней скамейки.</text>
+  <text key="Partner is in another room — reviving at the last bench.">Напарник в другой комнате — возрождение у последней скамейки.</text>
+  <text key="Partner is unavailable — reviving at the last bench.">Напарник недоступен — возрождение у последней скамейки.</text>
+  <text key="TEAM WIPE">КОМАНДНЫЙ ВАЙП</text>
+  <text key="Both heroes have fallen — Reloading at last bench...">Оба героя пали — загрузка у последней скамейки...</text>
+  <!-- Main window and tabs -->
+  <text key="HOST">ХОСТ</text>
+  <text key="JOIN">ВОЙТИ</text>
+  <text key="STATUS">СТАТУС</text>
+  <text key="SETTINGS">НАСТРОЙКИ</text>
+  <text key="GETTING STARTED">С ЧЕГО НАЧАТЬ</text>
+  <text key="1. One player hosts a game: UDP for LAN/VPN, Steam for friends.">1. Один игрок создаёт игру: UDP для LAN/VPN, Steam для друзей.</text>
+  <text key="2. The other player joins with the room code, IP:port or Steam lobby.">2. Второй игрок подключается по коду комнаты, IP:port или лобби Steam.</text>
+  <text key="3. F11 shows live network diagnostics; Settings can save a diagnostics file.">3. F11 показывает сетевую диагностику; в настройках можно сохранить файл диагностики.</text>
+  <text key="Got it">Понятно</text>
+  <!-- Host tab -->
+  <text key="YOUR SESSION">ВАША СЕССИЯ</text>
+  <text key="SESSION">СЕССИЯ</text>
+  <text key="SHARE THIS CODE">ПЕРЕДАЙТЕ ЭТОТ КОД</text>
+  <text key="COPY CODE">КОПИРОВАТЬ КОД</text>
+  <text key="&lt;b&gt;Address:&lt;/b&gt;">&lt;b&gt;Адрес:&lt;/b&gt;</text>
+  <text key="Share the room code (with secret): it authenticates the session. Direct IP:port has no shared-secret barrier and should only be used with trusted peers on a private network.">Передайте код комнаты (вместе с секретом): он аутентифицирует сессию. У прямого IP:port нет общего секрета, поэтому используйте его только с доверенными игроками в частной сети.</text>
+  <text key="&lt;b&gt;Steam Lobby:&lt;/b&gt;">&lt;b&gt;Лобби Steam:&lt;/b&gt;</text>
+  <text key="Invite Steam Friends...">Пригласить друзей в Steam...</text>
+  <text key="Steam invite dialog opened">Окно приглашения Steam открыто</text>
+  <text key="START A SESSION">НАЧАТЬ СЕССИЮ</text>
+  <text key="Host a game for your partner to join">Создайте игру, к которой подключится напарник</text>
+  <text key="HOST  UDP  (Direct IP)">СОЗДАТЬ  UDP  (прямой IP)</text>
+  <text key="Best with Radmin VPN or LAN. Share your IP:port with your partner.">Лучше всего работает с Radmin VPN или в локальной сети. Передайте напарнику IP:port.</text>
+  <text key="HOST  Steam  P2P  Lobby">СОЗДАТЬ  Steam  P2P  лобби</text>
+  <text key="Invite friends directly through Steam. Requires Steam running.">Приглашайте друзей прямо через Steam. Требуется запущенный Steam.</text>
+  <!-- Join tab -->
+  <text key="JOIN A SESSION">ПОДКЛЮЧЕНИЕ</text>
+  <text key="Enter the host's IP:port or Room Code">Введите IP:port хоста или код комнаты</text>
+  <text key="Address:">Адрес:</text>
+  <text key="JOIN  via  IP / Code">ВОЙТИ  по  IP / коду</text>
+  <text key="JOIN  via  Steam  ID">ВОЙТИ  по  Steam ID</text>
+  <text key="Paste from Clipboard">Вставить из буфера</text>
+  <text key="Pasted from clipboard">Вставлено из буфера обмена</text>
+  <text key="RECENT">НЕДАВНИЕ</text>
+  <text key="OR ENTER AN ADDRESS">ИЛИ ВВЕДИТЕ АДРЕС</text>
+  <text key="Clear History">Очистить историю</text>
+  <text key="History cleared">История очищена</text>
+  <!-- Status tab -->
+  <text key="NOT CONNECTED">НЕТ ПОДКЛЮЧЕНИЯ</text>
+  <text key="Start or join a session to see connection details.">Создайте сессию или подключитесь, чтобы увидеть детали соединения.</text>
+  <text key="SESSION STATUS">СТАТУС СЕССИИ</text>
+  <text key="Player 1 (Host)">Игрок 1 (хост)</text>
+  <text key="Player 2 (Client)">Игрок 2 (клиент)</text>
+  <text key="&lt;b&gt;Role:&lt;/b&gt;  {0}">&lt;b&gt;Роль:&lt;/b&gt;  {0}</text>
+  <text key="Unknown">Неизвестно</text>
+  <text key="&lt;b&gt;Partner:&lt;/b&gt;  {0}">&lt;b&gt;Напарник:&lt;/b&gt;  {0}</text>
+  <text key="&lt;b&gt;Partner scene:&lt;/b&gt;  same room">&lt;b&gt;Сцена напарника:&lt;/b&gt;  та же комната</text>
+  <text key="&lt;b&gt;Partner scene:&lt;/b&gt;  other room / loading">&lt;b&gt;Сцена напарника:&lt;/b&gt;  другая комната / загрузка</text>
+  <text key="&lt;b&gt;Partner state:&lt;/b&gt;  alive">&lt;b&gt;Состояние напарника:&lt;/b&gt;  жив</text>
+  <text key="&lt;b&gt;Partner state:&lt;/b&gt;  dead / spectating">&lt;b&gt;Состояние напарника:&lt;/b&gt;  мёртв / наблюдает</text>
+  <text key="&lt;b&gt;Connected peers:&lt;/b&gt;  {0}">&lt;b&gt;Подключённые игроки:&lt;/b&gt;  {0}</text>
+  <text key="Connecting">Подключение</text>
+  <text key="Authenticated">Аутентифицирован</text>
+  <text key="Ready">Готов</text>
+  <text key="DEAD">МЁРТВ</text>
+  <text key="&lt;b&gt;Interpolation:&lt;/b&gt;  {0:F0} ms behind">&lt;b&gt;Интерполяция:&lt;/b&gt;  отставание {0:F0} мс</text>
+  <text key="&lt;b&gt;Session:&lt;/b&gt;  {0}">&lt;b&gt;Сессия:&lt;/b&gt;  {0}</text>
+  <text key="NETWORK">СЕТЬ</text>
+  <text key="&lt;b&gt;Ping:&lt;/b&gt;  &lt;color={0}&gt;{1}&lt;/color&gt;">&lt;b&gt;Пинг:&lt;/b&gt;  &lt;color={0}&gt;{1}&lt;/color&gt;</text>
+  <text key="n/a">н/д</text>
+  <text key="&lt;b&gt;Tick rate:&lt;/b&gt;  {0:F0} Hz (adaptive)">&lt;b&gt;Частота тиков:&lt;/b&gt;  {0:F0} Гц (адаптивная)</text>
+  <text key="&lt;b&gt;Packets:&lt;/b&gt;  ↑ {0}  ↓ {1}">&lt;b&gt;Пакеты:&lt;/b&gt;  ↑ {0}  ↓ {1}</text>
+  <text key="&lt;b&gt;Rejected:&lt;/b&gt;  &lt;color=#DD6666&gt;{0}&lt;/color&gt; (malformed or wrong peer)">&lt;b&gt;Отклонено:&lt;/b&gt;  &lt;color=#DD6666&gt;{0}&lt;/color&gt; (повреждённые или от чужого пира)</text>
+  <text key="&lt;b&gt;Bandwidth:&lt;/b&gt;  ↑ {0}/s  ↓ {1}/s">&lt;b&gt;Трафик:&lt;/b&gt;  ↑ {0}/с  ↓ {1}/с</text>
+  <text key="&lt;b&gt;Packet Loss:&lt;/b&gt;  &lt;color={0}&gt;{1:F1}%&lt;/color&gt;">&lt;b&gt;Потери пакетов:&lt;/b&gt;  &lt;color={0}&gt;{1:F1}%&lt;/color&gt;</text>
+  <text key="&lt;b&gt;Room Code:&lt;/b&gt;  {0}">&lt;b&gt;Код комнаты:&lt;/b&gt;  {0}</text>
+  <text key="&lt;b&gt;Your Address:&lt;/b&gt;  {0}">&lt;b&gt;Ваш адрес:&lt;/b&gt;  {0}</text>
+  <text key="&lt;b&gt;Steam Lobby:&lt;/b&gt;  {0}">&lt;b&gt;Лобби Steam:&lt;/b&gt;  {0}</text>
+  <!-- Settings tab -->
+  <text key="Plugin not initialized.">Плагин не инициализирован.</text>
+  <text key="&lt;b&gt;Language&lt;/b&gt;">&lt;b&gt;Язык&lt;/b&gt;</text>
+  <text key="Language changes apply immediately.">Смена языка применяется сразу.</text>
+  <text key="Active language: {0}">Активный язык: {0}</text>
+  <text key="Show the first-run guide again">Показать вводную подсказку снова</text>
+  <text key="First-run guide enabled.">Вводная подсказка включена.</text>
+  <text key="&lt;b&gt;Network Tick Rate&lt;/b&gt;">&lt;b&gt;Частота сетевых тиков&lt;/b&gt;</text>
+  <text key="{0} Hz">{0} Гц</text>
+  <text key="Higher = smoother but more bandwidth (20-60 Hz)">Выше — плавнее, но больше трафика (20–60 Гц)</text>
+  <text key="&lt;b&gt;Default UDP Port&lt;/b&gt;">&lt;b&gt;Порт UDP по умолчанию&lt;/b&gt;</text>
+  <text key="&lt;b&gt;Player 2 Color&lt;/b&gt;">&lt;b&gt;Цвет игрока 2&lt;/b&gt;</text>
+  <text key="Shift the hue of Player 2's cloak color">Сдвиг оттенка плаща игрока 2</text>
+  <text key="&lt;b&gt;Player 2 Dash Trail&lt;/b&gt;">&lt;b&gt;След рывка игрока 2&lt;/b&gt;</text>
+  <text key="Enable cyan dash trail for Player 2">Включить голубой след рывка игрока 2</text>
+  <text key="&lt;b&gt;Revive Cooldown&lt;/b&gt;">&lt;b&gt;Задержка возрождения&lt;/b&gt;</text>
+  <text key="{0:F0}s">{0:F0} с</text>
+  <text key="Time before solo-death revive (15–30 seconds)">Время до возрождения после одиночной смерти (15–30 секунд)</text>
+  <text key="&lt;b&gt;Diagnostics&lt;/b&gt;">&lt;b&gt;Диагностика&lt;/b&gt;</text>
+  <text key="Save Diagnostics File">Сохранить файл диагностики</text>
+  <text key="Diagnostics saved: {0}">Диагностика сохранена: {0}</text>
+  <text key="Could not save diagnostics: {0}">Не удалось сохранить диагностику: {0}</text>
+  <text key="Writes BepInEx/SilksongCoop-diagnostics/ with the log tail, session state and config.">Записывает в BepInEx/SilksongCoop-diagnostics/ хвост лога, состояние сессии и конфиг.</text>
+  <!-- Disconnect and helpers -->
+  <text key="Are you sure you want to disconnect?">Вы уверены, что хотите отключиться?</text>
+  <text key="Disconnect">Отключиться</text>
+  <text key="Cancel">Отмена</text>
+  <text key="DISCONNECT">ОТКЛЮЧИТЬСЯ</text>
+  <text key="Uninitialized">Не инициализировано</text>
+  <text key="Disconnected">Отключено</text>
+  <text key="Hosting (Waiting...)">Хостинг (ожидание...)</text>
+  <text key="Connected">Подключено</text>
+  <text key="Spectating">Наблюдение</text>
+  <text key="Team Wipe">Командный вайп</text>
+  <text key="Copy">Копировать</text>
+  <text key="✓ Copied">✓ Скопировано</text>
+  <text key="Copied to clipboard!">Скопировано в буфер обмена!</text>
+  <text key="Auto">Авто</text>
+  <text key="English">English</text>
+  <text key="Russian">Русский</text>
+  <text key="192.168.1.5:7777 or SK-...">192.168.1.5:7777 или SK-...</text>
+  <!-- Session actions -->
+  <text key="Plugin not initialized">Плагин не инициализирован</text>
+  <text key="UDP transport not available">UDP-транспорт недоступен</text>
+  <text key="Steam transport not available">Steam-транспорт недоступен</text>
+  <text key="Hosting on {0} — room code {1} copied!">Хостинг на {0} — код комнаты {1} скопирован!</text>
+  <text key="Failed to host UDP: {0}">Не удалось создать UDP-сессию: {0}</text>
+  <text key="Steam transport not available. Ensure Steam is running.">Steam-транспорт недоступен. Убедитесь, что Steam запущен.</text>
+  <text key="Steam is offline. Start Steam and try again.">Steam не в сети. Запустите Steam и повторите попытку.</text>
+  <text key="Steam lobby created — use Invite Friends">Лобби Steam создано — используйте «Пригласить друзей»</text>
+  <text key="Steam host failed: {0}">Не удалось создать Steam-лобби: {0}</text>
+  <text key="Please enter an IP:port or Room Code">Введите IP:port или код комнаты</text>
+  <text key="Connecting to {0}...">Подключение к {0}...</text>
+  <text key="Join error: {0}">Ошибка подключения: {0}</text>
+  <text key="Please enter a Steam Lobby ID">Введите ID лобби Steam</text>
+  <text key="Joining Steam Lobby {0}...">Подключение к лобби Steam {0}...</text>
+  <text key="Steam join error: {0}">Ошибка подключения к Steam: {0}</text>
+  <text key="Disconnect error: {0}">Ошибка отключения: {0}</text>
+  <!-- Connection status messages -->
+  <text key="Connected to {0}">Подключено к {0}</text>
+  <text key="Player left: {0}">Игрок вышел: {0}</text>
+  <text key="{0} died">{0} погиб</text>
+  <text key="{0} revived">{0} возрождён</text>
+  <text key="Partner timed out — still hosting. Share the same room code to reconnect.">Напарник не отвечает — хостинг продолжается. Передайте тот же код комнаты для переподключения.</text>
+  <text key="Partner left — still hosting. Share the same room code to reconnect.">Напарник вышел — хостинг продолжается. Передайте тот же код комнаты для переподключения.</text>
+  <text key="Version mismatch — update both players to the same version.">Несовпадение версий — обновите мод у обоих игроков.</text>
+  <text key="Disconnected. Reconnecting in {0}s...">Соединение потеряно. Переподключение через {0:0.#} с...</text>
+  <text key="Connection lost. Max reconnect attempts reached.">Соединение потеряно. Достигнут лимит попыток переподключения.</text>
+  <text key="Spectator camera: follow partner">Камера наблюдателя: следовать за напарником</text>
+  <text key="Spectator camera: hold position">Камера наблюдателя: оставаться на месте</text>
+  <text key="Reconnecting (attempt {0})...">Переподключение (попытка {0})...</text>
+  <!-- Diagnostics overlay -->
+  <text key="Network Diagnostics [F11]">Диагностика сети [F11]</text>
+  <text key="Ping">Пинг</text>
+  <text key="Loss">Потери</text>
+  <text key="BW">Трафик</text>
+  <text key="KB/s">КБ/с</text>
+  <text key="HP {0}/{1}">HP {0}/{1}</text>
+  <text key="Silk {0}/{1}">Шёлк {0}/{1}</text>
+  <text key="Session: {0:F0}s  |  Pkt out: {1}/s  in: {2}/s{3}{4}">Сессия: {0:F0} с  |  Пакеты исх.: {1}/с  вх.: {2}/с{3}{4}</text>
+  <text key="  |  Rejected: {0}">  |  Отклонено: {0}</text>
+  <text key="  |  Tick: {0:F0} Hz">  |  Тики: {0:F0} Гц</text>
+  <text key="same room">та же комната</text>
+  <text key="other room">другая комната</text>
+  <text key="alive">жив</text>
+  <text key="dead">мёртв</text>
+  <text key="  |  interp {0:F0} ms">  |  интерп. {0:F0} мс</text>
+</translations>

@@ -1,3 +1,7 @@
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using SilksongCoop.Core.Localization;
 using Xunit;
 
@@ -75,6 +79,46 @@ namespace SilksongCoop.Tests.Localization
         {
             Assert.Equal(CoopLanguage.English, Loc.Resolve(CoopLanguage.English, systemIsRussian: true));
             Assert.Equal(CoopLanguage.Russian, Loc.Resolve(CoopLanguage.Russian, systemIsRussian: false));
+        }
+
+        [Fact]
+        public void EmbeddedCatalog_HasUniqueKeysAndCompatiblePlaceholders()
+        {
+            using var stream = typeof(Loc).Assembly.GetManifestResourceStream(Loc.RussianResourceName);
+            Assert.NotNull(stream);
+            var entries = XDocument.Load(stream!).Root!.Elements("text").ToArray();
+            Assert.NotEmpty(entries);
+            var keys = entries.Select(entry => (string?)entry.Attribute("key")).ToArray();
+            Assert.Equal(keys.Length, keys.Distinct().Count());
+
+            foreach (var entry in entries)
+            {
+                var key = (string?)entry.Attribute("key");
+                Assert.False(string.IsNullOrWhiteSpace(key));
+                Assert.False(string.IsNullOrWhiteSpace(entry.Value));
+                Assert.Equal(entry.Value, Loc.Translate(CoopLanguage.Russian, key));
+                Assert.Equal(CompositeFormat.Parse(key!).MinimumArgumentCount,
+                    CompositeFormat.Parse(entry.Value).MinimumArgumentCount);
+
+                var expected = FormatItems(key!);
+                // This previously shipped translation intentionally shows fractional seconds.
+                if (key == "Disconnected. Reconnecting in {0}s...")
+                    expected = new[] { "0:0.#" };
+                Assert.Equal(expected, FormatItems(entry.Value));
+            }
+        }
+
+        private static string[] FormatItems(string template) =>
+            Regex.Matches(template, @"(?<!\{)\{\s*(\d+)(?:\s*,\s*-?\d+)?(?::([^}]*))?\}(?!\})")
+                .Select(match => match.Groups[1].Value + ":" + match.Groups[2].Value)
+                .OrderBy(item => item, System.StringComparer.Ordinal)
+                .ToArray();
+
+        [Fact]
+        public void InvalidTranslationFormat_UsesFormattedEnglish()
+        {
+            Assert.Equal("Connected to Partner",
+                Loc.FormatWithFallback("Подключение {1}", "Connected to {0}", true, "Partner"));
         }
 
         [Fact]
