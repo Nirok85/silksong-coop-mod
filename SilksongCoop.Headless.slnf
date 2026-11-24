@@ -1,0 +1,16 @@
+{
+  "solution": {
+    "path": "SilksongCoop.sln",
+    "projects": [
+      "src/SilksongCoop.Core/SilksongCoop.Core.csproj",
+      "tests/SilksongCoop.ModSourceChecks/SilksongCoop.ModSourceChecks.csproj",
+      "tests/SilksongCoop.RuntimeChecks/SilksongCoop.RuntimeChecks.csproj",
+      "tests/SilksongCoop.Tests/SilksongCoop.Tests.csproj",
+      "tests/SilksongCoop.WalletPumpChecks/SilksongCoop.WalletPumpChecks.csproj",
+      "tools/SilksongCoop.Benchmarks/SilksongCoop.Benchmarks.csproj",
+      "tools/SilksongCoop.BindingCheck/SilksongCoop.BindingCheck.csproj",
+      "tools/SilksongCoop.Probe/SilksongCoop.Probe.csproj",
+      "tools/SilksongCoop.Soak/SilksongCoop.Soak.csproj"
+    ]
+  }
+}

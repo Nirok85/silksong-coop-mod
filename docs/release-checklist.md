@@ -19,8 +19,8 @@
 ## Build
 
 - [ ] Clean checkout build (`dotnet build` from scratch).
-- [ ] `pwsh ./scripts/package-release.ps1 -ManagedDir <path> -BepInExSha256 <pinned-hash>` (or the bash script) produced both archives plus `SilksongCoop_v<version>_SHA256SUMS.txt`.
-- [ ] `pwsh ./scripts/verify-artifacts.ps1 -Version <version>` passes: hashes match, both DLLs are present, the version matches the Mod project, and no proprietary game assemblies leaked.
+- [ ] `pwsh ./scripts/package-release.ps1 -ManagedDir <path> -BepInExSha256 <pinned-hash>` (or the bash script) produced the full, plugin-only and Thunderstore ZIPs plus `SilksongCoop_v<version>_SHA256SUMS.txt`.
+- [ ] `pwsh ./scripts/verify-artifacts.ps1 -Version <version>` passes: hashes, layouts, DLL versions and PDB identities match, and unpacking preserves the active configuration.
 - [ ] `pwsh ./scripts/release-notes.ps1 -Version <version> -OutputPath dist/<version>/release-notes.md` produces the GitHub release body from CHANGELOG.md.
 - [ ] Run the packager twice and confirm the second run does not keep files removed from staging (no stale ZIP entries).
 - [ ] Extract both archives on Windows and Unix and confirm entry names use `/`, required docs/licenses are present, and no `bin/`/`obj/` or secrets are included.
@@ -64,7 +64,7 @@ Record game version, mod version, release commit SHA, OS, transport and pass/fai
 - [ ] Publish the GitHub release with notes. Mark a beta as a prerelease
       (`--prerelease` with the GitHub CLI). Use the numeric version `X.Y.Z`
       in plugin metadata and artifact names for either release type.
-- [ ] Attach both ZIP archives and `SilksongCoop_v<version>_SHA256SUMS.txt`.
+- [ ] Attach all three ZIP archives and `SilksongCoop_v<version>_SHA256SUMS.txt`.
 - [ ] Announce breaking changes (Steam compares the full mod version).
 
 ## Rollback

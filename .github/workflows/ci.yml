@@ -53,10 +53,10 @@ jobs:
             ${{ runner.os }}-nuget-
 
       - name: Restore solution
-        run: dotnet restore SilksongCoop.sln --locked-mode
+        run: dotnet restore SilksongCoop.Headless.slnf --locked-mode
 
       - name: Build solution (headless)
-        run: dotnet build SilksongCoop.sln -c Release -p:TreatWarningsAsErrors=true
+        run: dotnet build SilksongCoop.Headless.slnf -c Release --no-restore -p:TreatWarningsAsErrors=true
 
       - name: Run tests
         run: >-

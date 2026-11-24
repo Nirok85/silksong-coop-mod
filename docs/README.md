@@ -43,6 +43,7 @@ Recent verification milestones, test infrastructure specifications, and active c
 
 | Document | Date | Description |
 |---|---|---|
+| [Stability Integration Review](stability-integration-review-2026-11-24.md) | 2026-11-24 | Branch integration, release gate fixes and test evidence. |
 | [Stability Plan Verification](stability-plan-verification-2026-11-23.md) | 2026-11-23 | Latest stability verification record across test suites and release gates. |
 | [Full Repository Audit Campaign Report](audit-campaign-report.md) | 2026-11-18 | Consolidated findings and remediation roadmap across all subsystems. |
 | [Audit Campaign Execution Log](audit-campaign-log.md) | 2026-11-18 | Campaign execution checkpoints and milestone progression log. |

@@ -1,13 +1,13 @@
-Silksong Co-op Mod v__VERSION__ - plugin-only package
+Silksong Co-op Mod v__VERSION__ - manual installation
 =====================================================
 
-This archive contains ONLY the mod plugin. Use it if you already have
-BepInEx 5.4.x (Mono x64) installed in your game folder, or if you are on
-Linux/macOS and installed BepInEx from the Unix package.
+The full Windows ZIP includes BepInEx. For the plugin-only ZIP, install
+BepInEx 5.4.x (Mono x64) for your platform before copying the plugin.
 
 Install
 -------
-1. Extract or copy the "BepInEx" folder directly into your game root directory:
+1. Extract the archive into the game root. With the full Windows ZIP,
+   keep winhttp.dll and doorstop_config.ini next to the game executable.
    Result: <game>/BepInEx/plugins/SilksongCoop/SilksongCoop.Mod.dll
                                               /SilksongCoop.Core.dll
                                               /SilksongCoop.Mod.pdb

@@ -18,7 +18,7 @@ All players must use matching game and mod versions:
 
 - **Windows x64 (Full package):** Close the game and extract `SilksongCoop_v4.0.1.zip` into the game installation folder. BepInEx 5.4.21 is included. Keep `winhttp.dll` next to the game executable.
 - **Existing BepInEx 5.4.x install:** Download `SilksongCoop_v4.0.1_plugin-only.zip` and place the mod DLLs in `BepInEx/plugins/SilksongCoop/`. On Linux or macOS, use the BepInEx loader appropriate for your platform.
-- **Configuration upgrade preservation:** Release packages bundle a configuration template at `BepInEx/plugins/SilksongCoop/com.silksong.coop.cfg.example`. Upgrading by extracting new archives preserves your existing active configuration at `BepInEx/config/com.silksong.coop.cfg` without overwriting custom keybinds or settings.
+- **Existing settings:** Back up `BepInEx/config/com.silksong.coop.cfg` before updating from the published v4.0.1 archives. The published full ZIP contains that active file. Packages built from the current source include only `com.silksong.coop.cfg.example` in the plugin folder.
 
 Launch Silksong through Steam, load a save, and press **F10** to open the mod menu.
 
@@ -43,7 +43,7 @@ Silksong Co-op uses a direct peer-to-peer architecture without dedicated servers
 - **Peer state mutation:** Connected peers influence shared currency, inventory, and allowlisted quest flags. The game automatically saves these modifications to disk.
 - **Play only with trusted peers:** Only host or join sessions with players you trust.
 - **Save backups:** We strongly urge players to back up their save directory (`%USERPROFILE%\AppData\LocalLow\Team Cherry\Hollow Knight Silksong\`) before multiplayer sessions.
-- **Opt out of quest sync:** To prevent quest progression and story flags from being modified by peers, set `SyncQuestFlags = false` under `[Gameplay]` in `BepInEx/config/com.silksong.coop.cfg`:
+- **Opt out of quest sync:** To turn off the exchange of quest flags, set `SyncQuestFlags = false` under `[Gameplay]` in `BepInEx/config/com.silksong.coop.cfg`:
   ```ini
   [Gameplay]
   SyncQuestFlags = false

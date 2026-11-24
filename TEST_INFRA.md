@@ -73,7 +73,7 @@ The 25 features and defect contracts defined in the project specifications are m
 ## 3. Test Architecture & Execution Semantics
 
 ### Test Suite Domain Hierarchy
-The primary test suite (`tests/SilksongCoop.Tests/`) is organized into 10 cohesive domain directories without altering test class names, namespaces, or test discovery filters:
+The primary test suite (`tests/SilksongCoop.Tests/`) is organized by domain without altering test class names, namespaces, or test discovery filters:
 
 ```text
 tests/SilksongCoop.Tests/
@@ -101,74 +101,38 @@ tests/SilksongCoop.Tests/
 └── TestHarness/               # Shared doubles, mock transports, headless clones (no tests)
 ```
 
-### Test Harness Comparison Matrix
-The test suite employs three specialized test harness families:
+### Test fixtures and timing
 
-| Dimension | `DualClientTestHarness` / `MockNetworkTransport` | `DefectTestHarness` | `RemediationTestHarness` / Real Socket UDP |
-|---|---|---|---|
-| **Primary Location** | `tests/SilksongCoop.Tests/TestHarness/` | `tests/SilksongCoop.Tests/Remediation/DefectTiers/` | `tests/SilksongCoop.Tests/Remediation/E2ETiers/` & `Integration/` |
-| **Simulation Fidelity** | Deterministic paired/multi-node mock mesh | Discrete event fixture & atomic contract models | Full cross-tier E2E simulation & real OS loopback socket |
-| **Virtual Time Control** | Manual discrete stepping (`AdvanceTime`, `DeliverAll`, `Tick`) | Tick-based prober stepping & manual timeout countdown | Deterministic 10ms–16ms virtual ticks or real wall-clock socket IO |
-| **Network Impairments** | Configurable latency, jitter, loss %, refusal rate, reordering | Direct packet drop injection, epoch tampering, failure logging | Sequence wrap (65535), burst drop, socket backpressure, OS drops |
-| **Transport Modes** | In-memory decoupled channels (`CreatePair()`, multi-node) | Decoupled coordinator doubles (`HeadlessSpectatorController`) | Real UDP loopback sockets (`127.0.0.1:port`) & paired virtual links |
-| **Concurrency & Threading** | Deterministic single-threaded dispatch via `ConcurrentQueue` | Highly concurrent multithreading (`Parallel.For`, atomic CAS) | Asynchronous network IO tasks (`Task.Run`), background receiver threads |
-| **Unity Dependency** | 100% headless, zero Unity / BepInEx dependencies | 100% headless, synthetic state doubles | 100% headless, synthetic state doubles |
+| Fixture | Mechanism | Scope |
+|---|---|---|
+| `DualClientTestHarness` | Two production Core service sets over paired `MockNetworkTransport` links, stepped by virtual time. | Shared state and per-peer invariants under optional latency, jitter and loss. |
+| `DefectTestHarness` | Test doubles for selected components and small state models. Tier scenarios may also use the paired harness. | A model assertion does not run the corresponding Unity or Steam code. |
+| `RemediationTestHarness` | Pure models and test doubles for cross-feature scenarios. | Scenarios named “RealWorld” are still headless. |
+| `Integration/RealUdpLifecycleTests.cs`, `Integration/EndToEndUdpReliabilityTests.cs` | Real local sockets and elapsed time. | Checks UDP delivery, reconnect and backpressure. Timing depends on the host. |
+| Runtime, ModSource and WalletPump console checks | Selected production adapter source compiled against shims. | Checks production decisions at the adapter boundary. Unity physics and Steam callbacks are outside the fixture. |
 
-### Test Runner Invocation
-All tests are executed headlessly via the standard .NET CLI test runner:
-```powershell
-dotnet test SilksongCoop.sln --configuration Release
-```
+Run the headless suite as described in [the testing guide](docs/testing.md).
+Keep xUnit, console adapter, UDP loopback and in-game results distinct.
 
-### Pass/Fail Semantics & Invariants
-1. **Zero Failures**: Process exit code must be `0`. A non-zero exit code represents a build or assertion failure.
-2. **Zero Skipped Tests**: Every test is executed; no `Skip` attributes or conditional test suppression.
-3. **Deterministic Virtual Timing**: Tests utilizing network impairment models (latency, jitter, packet loss) utilize `MockNetworkTransport` with deterministic seeds and virtual clocks (`harness.DeliverAll()`) rather than real-time `Thread.Sleep`, guaranteeing 100% reproducible execution.
-4. **Isolated Test State**: Every test initializes its own state instances (`DualClientTestHarness`, `VitalsSyncService`, `DeathLifecycleCoordinator`, etc.), executes in complete isolation, and disposes resources cleanly.
+## 4. Scenario coverage for consolidation
 
----
+The following scenarios protect different guarantees. Match the actual assertions
+and the fixture before replacing any of them.
 
-## 4. Real-World Application Scenarios & Taxonomy
+| Scenario | Source test | Evidence to preserve |
+|---|---|---|
+| 3-peer combat state | `Tier4_DefectApplicationScenarios.S01_TriClientBossEncounter_MultiPeerReplication` | Per-peer HP and silk, tool unlock, expected wallet totals and palette color in a headless scenario. |
+| Solo death | `Tier4_DefectApplicationScenarios.S02_SoloDeath_SpectatorMode_SafeGroundRevival` | Spectator toggle, model probe coordinates, revive HP and living host state. |
+| Team wipe | `Tier4_DefectApplicationScenarios.S03_DualWipe_SimultaneousFatalStrike_SynchronizedReload` | A single trigger accepted by the atomic wipe model and both coordinators moving to epoch 2. |
+| Reconnect model | `Tier4_DefectApplicationScenarios.S04_MidSessionDisconnect_SeamlessReconnectionCatchUp` | Enemy authority clears, two inventory broadcasts repeat and connection history stays intact. Wallet seeding uses a separate fixture. |
+| Lagged mock link | `Tier4_DefectApplicationScenarios.S05_HighLatencyDegradation_And_Recovery` | At 75 ms configured latency, 15 ms jitter and 10% model loss, all expected actions arrive in order and the test sender reports no failures. |
+| Seed and reconnect | `BeamSessionScenarios.SeedReproducesDeliveryAndSharedWallet` | Repeatable delivery trace for 2–4 nodes, dropped and retried events agree, replaced guest receives the wallet snapshot. |
+| Wallet marker | `WalletPumpChecks.OrdinaryJoin` and `WalletPumpChecks.SeedRetry` | Production handshake through shims. Check save token, seed counts, retry interval and marker ordering. |
+| UDP channels | `RealUdpLifecycleTests.RealUdp_AllGameChannels_DeliverPayloadsBothWays` | Real loopback delivery and payload bytes in both directions. |
+| UDP backpressure | `EndToEndUdpReliabilityTests.AuthenticatedBackpressure_RetriesDroppedFramesAndDrainsInOrder` | Real loopback queue drains in order after controlled loss. The soak runner reuses this scenario. |
 
-### Core Application Scenarios Table
-
-| Scenario ID | Name | Subsystems Involved | Authentic Gameplay Conditions | Success Criteria |
-|-------------|------|---------------------|--------------------------------|------------------|
-| **S01** | **Tri-Client Boss Encounter Simulation** | Combat, Vitals, Inventory, Currency, Visuals, UI | 3 players (Host, Client 1, Client 2). Client 1 takes damage; Client 2 uses silk; Client 1 unlocks Tool; Boss defeated -> currency drop. | Local damage decoupled across all 3 players; tool unlock mirrored to all peers; currency wallet converges across all 3 peers. |
-| **S02** | **Solo Death, Spectator Mode & Safe Ground Revival** | Death Lifecycle, Spectator Camera, Ground Probing, Vitals | Player 1 dies to arena hazard; partner continues fighting; spectator countdown ticks down; safe ground probed; Player 1 revives with half HP. | Bench reload suppressed; partner HP untouched; hero spawns on verified safe surface with 50% HP and invulnerability window. |
-| **S03** | **Dual Wipe Simultaneous Fatal Strike & Synchronized Reload** | Death Lifecycle, Concurrency, Atomic CAS, Bench Reload | Both players suffer lethal damage within 20ms in boss arena; simultaneous death packets cross in flight; atomic team wipe triggered. | Zero duplicate bench reloads; `Interlocked.CompareExchange` drops concurrent wipe; both players reset and advance epoch in lockstep. |
-| **S04** | **Mid-Session Disconnect & Seamless Reconnection Catch-Up** | Transport, Session Management, Inventory, Vitals, Enemy Sync | Client loses connection during room traversal; Host maintains listener; Client rejoins new session; catch-up payloads broadcast. | Stale session state cleanly purged; initial inventory and vitals stream to rejoining client; zero desync or duplicate unlocks. |
-| **S05** | **High-Latency Network Degradation & Recovery** | LiteNetLib Transport, Reliable Channels, Snapshot Buffer, Diagnostics | Harsh network conditions: 150ms RTT, 10% packet drop, 20ms jitter. 50 rapid combat actions, transforms, and reliable packets. | Reliable channels recover all lost packets; sequence order strictly preserved; zero buffer leaks; diagnostics record metrics. |
-
-### Structured Scenario Mapping & Consolidation Taxonomy (`SCN-*`)
-
-| Scenario ID | Source Suite / Method | Channels | Timing / Freq | Impairment | Unique Invariants & Assertions | Consolidation Group |
-|---|---|---|---|---|---|---|
-| `SCN-BOSS-01` | `Tier4_DefectApplicationScenarios.S01_TriClientBossEncounter` | 2 (World), 5 (Enemy), 3 (Currency) | 100 steps @ 16ms | None | 3-node boss HP convergence; pickup uniqueness across 3 peers; no double-spend | Multi-Peer Combat |
-| `SCN-BOSS-02` | `Tier4ApplicationScenarios.S01_DualClientBossEncounter_FullCombatAndRewardSimulation` | 2 (World), 5 (Enemy), 3 (Currency) | 60 steps @ 16ms | None | 2-node boss phase transition; kill credited once; reward drops in both views | Multi-Peer Combat |
-| `SCN-BOSS-03` | `Tier4RealWorldScenarioTests.Scenario01_LateJoinCatchUpInActiveBossArena` | 1 (Control), 5 (Enemy), 3 (Currency) | Dynamic step | 20ms latency | Late joiner catches up mid-boss fight; receives accurate boss HP and stage | Late Join / Reconnect |
-| `SCN-WIPE-01` | `Tier4_DefectApplicationScenarios.S03_DualWipe_SimultaneousFatalStrike` | 4 (Lifecycle), 2 (World) | Same-frame fatal hit | None | Atomic CAS team wipe; multi-peer reload trigger; invulnerability reset on bench | Death / Team Wipe |
-| `SCN-WIPE-02` | `Tier4ApplicationScenarios.S02_MutualWipeBenchReload_SimultaneousFatalEncounter` | 4 (Lifecycle), 2 (World) | Same-frame fatal hit | None | Synchronized reload at bench; death epoch incremented atomically | Death / Team Wipe |
-| `SCN-WIPE-03` | `Tier4RealWorldScenarioTests.Scenario08_TotalPartyWipeAndMultiEpochBenchCheckpointRespawn` | 4 (Lifecycle), 2 (World) | Multi-epoch cycles | None | Multi-cycle wipe/respawn stability; spectator state cleared on all peers | Death / Team Wipe |
-| `SCN-REVIVE-01` | `Tier4_DefectApplicationScenarios.S02_SoloDeath_SpectatorMode_SafeGroundRevival` | 4 (Lifecycle) | 20.0s revive timer, 0.5s ticks | None | Solo death enters spectator; partner floor prober finds valid ground; 20s auto-revive | Solo Death & Revive |
-| `SCN-REVIVE-02` | `Tier4ApplicationScenarios.S04_SoloDeathSpectatorAndSafeGroundRevival_Sequence` | 4 (Lifecycle) | 20.0s revive timer | None | Spectator follow camera toggle (F9); safe revive point coordinates verified | Solo Death & Revive |
-| `SCN-REVIVE-03` | `Tier4RealWorldScenarioTests.Scenario04_ReviveInDenseHazardAndSolidGeometryDungeon` | 4 (Lifecycle) | 20.0s timer | Dense hazard triggers | Safe ground solver rejects hazard zones and falls back to bench respawn | Solo Death & Revive |
-| `SCN-RECON-01` | `Tier4_DefectApplicationScenarios.S04_MidSessionDisconnect_SeamlessReconnectionCatchUp` | 1 (Control), 3 (Currency), 4 (Lifecycle) | Disconnect @ t=5s, rejoin @ t=8s | Synthetic disconnect | Rejoining guest receives delta seed; catch-up marker issued; wallet matches host | Reconnection Catch-Up |
-| `SCN-RECON-02` | `Reliability.BeamSessionScenarios.SeedReproducesDeliveryAndSharedWallet` | 3 (Currency), 1 (Control) | 300 steps @ 10ms | 50ms lat, 30ms jit, 5% loss, 10% refusal | Deterministic trace equality; dropped == retries; multi-node re-join wallet equality | Seeded Network Soak |
-| `SCN-RECON-03` | `WalletPumpChecks.OrdinaryJoin` | 3 (Currency), 1 (Control) | 3.0s step | None | Save instance token marker on channel 3; exactly one seed and one marker queued | Wallet Pump Handshake |
-| `SCN-RECON-04` | `WalletPumpChecks.SeedRetry` | 3 (Currency) | 0.25s retry throttled | Refused send | Refused seed preserves wallet state; retry is rate-limited; marker delayed | Wallet Pump Handshake |
-| `SCN-LOSS-01` | `Tier4_DefectApplicationScenarios.S05_HighLatencyDegradation_And_Recovery` | 0 (Unreliable), 1 (Reliable), 5 (Enemy) | 250ms lat, 125ms jit | 10% packet drop | Interpolation buffer catches up; extrapolation clamped to 500ms; zero packet leak | Network Degradation |
-| `SCN-LOSS-02` | `Tier4RealWorldScenarioTests.Scenario05_HighPacketLossNetworkSessionWithSequenceWrap` | 0, 1, 2, 3, 4, 5 | Sequence 65535 wrap | 15% packet drop | Sequence rollover handled seamlessly; sliding window drops duplicates safely | Network Degradation |
-| `SCN-UDP-01` | `Integration.RealUdpLifecycleTests.RealUdp_AllGameChannels_DeliverPayloadsBothWays` | All (0–5) | Real UDP loopback | Real socket IO | Full duplex delivery across all 6 channels; payload integrity verified | Real UDP Loopback |
-| `SCN-UDP-02` | `EndToEndUdpReliabilityTests.AuthenticatedBackpressure_RetriesDroppedFrames` | 1 (ReliableControl) | Saturated socket | Burst drop | Backpressure queue drains in order without memory leak or connection drop | Real UDP Loopback |
-| `SCN-MIGRATE-01` | `Tier4RealWorldScenarioTests.Scenario02_CrossRoomMultiHitBossWithHostMigration` | 2 (World), 5 (Enemy) | Variable transition | None | Authority handoff across room transitions during active combat without state wipe | Host Migration & Room Sync |
-| `SCN-UPGRADE-01` | `Tier4RealWorldScenarioTests.Scenario03_SimultaneousHeartPieceCompletionAndVitalsUpgrade` | 3 (Currency/Progression), 4 (Lifecycle) | Concurrent event | None | Concurrent heart piece pickup and max health increase preserves atomic vitals | Progression & Vitals |
-| `SCN-INVENTORY-01`| `Tier4RealWorldScenarioTests.Scenario06_RapidInventoryDiscoveryWithSimulatedHandlerFailure` | 1 (Control), 3 (Currency) | Burst delivery | Simulated exception | Fault-tolerant inventory queue recovers from handler exceptions without desync | Progression Robustness |
-| `SCN-ADAPT-01` | `Tier4RealWorldScenarioTests.Scenario07_DynamicPerformanceAdaptationUnderHeavyDashCombat` | 0 (Unreliable), 2 (World) | High-rate dash events | Load spike | Adaptive tick throttling maintains smooth clone replication under CPU/network spike | Dynamic Performance |
-| `SCN-SOAK-01` | `Tier4RealWorldScenarioTests.Scenario09_LongDurationCoOpSessionMemoryStability` | All (0–5) | Extended virtual simulation | None | Zero memory leak; pooled buffer recycling verified over extended multi-minute session | Memory Stability |
-| `SCN-TRANSITION-01`| `Tier4ApplicationScenarios.S03_RoomTransitionDiscovery_LoadoutIsolationAndMirroring` | 1 (Control), 2 (World) | Scene transition | None | Loadout isolation preserved across scene bounds; remote player clone persists cleanly | Room Transition & Cloning |
-
----
+The test runner discovery list and TRX describe the complete suite. Table rows
+above document selected scenarios and are not a test count.
 
 ## 5. Coverage Thresholds & Quality Metrics
 

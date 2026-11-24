@@ -4,6 +4,6 @@
   "website_url": "https://github.com/Nirok85/silksong-coop-mod",
   "description": "Multiplayer co-op mod for Hollow Knight: Silksong",
   "dependencies": [
-    "BepInEx-BepInExPack-5.4.2100"
+    "silksong_modding-BepInExPack_Silksong-1.0.3"
   ]
 }

@@ -11,7 +11,8 @@ param(
     [switch]$SkipTests,
     [switch]$AllowDirty,
     [switch]$NoRestore,
-    [switch]$MetadataOnly
+    [switch]$MetadataOnly,
+    [string]$ManagedDir = $env:ManagedDir
 )
 
 $ErrorActionPreference = 'Stop'
@@ -97,14 +98,25 @@ if ($MetadataOnly) {
     exit 0
 }
 
+if ([string]::IsNullOrWhiteSpace($ManagedDir) -or
+    -not (Test-Path -LiteralPath (Join-Path $ManagedDir 'Assembly-CSharp.dll') -PathType Leaf)) {
+    throw 'Full preflight requires -ManagedDir (or ManagedDir) with Assembly-CSharp.dll. Use -MetadataOnly for metadata checks.'
+}
+$ManagedDir = (Resolve-Path -LiteralPath $ManagedDir).Path
+if (-not $NoRestore) {
+    & dotnet restore (Join-Path $root 'SilksongCoop.sln') --locked-mode
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
 Write-Host '==> Build (warnings as errors)'  -ForegroundColor Cyan
 $buildArgs = @(
     (Join-Path $root 'SilksongCoop.sln'),
     '-c', 'Release',
     '-p:TreatWarningsAsErrors=true',
-    '-v:minimal'
+    '-v:minimal',
+    '--no-restore',
+    "-p:ManagedDir=$ManagedDir"
 )
-if ($NoRestore) { $buildArgs += '--no-restore' }
 
 $buildSucceeded = $false
 & dotnet build @buildArgs
@@ -141,12 +153,8 @@ else {
             'run',
             '--project', (Join-Path $root "tests/$checkProject/$checkProject.csproj"),
             '-c', 'Release',
-            '-p:TreatWarningsAsErrors=true'
+            '--no-build'
         )
-        # These projects are integrated into SilksongCoop.sln.
-        if ($NoRestore) {
-            $runtimeCheckArgs += '--no-restore'
-        }
         & dotnet @runtimeCheckArgs
         if ($LASTEXITCODE -ne 0) {
             $runtimeChecksSucceeded = $false
@@ -164,20 +172,13 @@ else {
 
 if ($buildSucceeded) {
     Write-Host '==> Game binding metadata' -ForegroundColor Cyan
-    $bindingArgs = @('run', '--project', (Join-Path $root 'tools/SilksongCoop.BindingCheck/SilksongCoop.BindingCheck.csproj'), '-c', 'Release')
-    if ($NoRestore) { $bindingArgs += '--no-restore' }
-    if (-not [string]::IsNullOrWhiteSpace($env:ManagedDir)) {
-        $bindingArgs += @('--', $env:ManagedDir)
-    }
+    $bindingArgs = @('run', '--project', (Join-Path $root 'tools/SilksongCoop.BindingCheck/SilksongCoop.BindingCheck.csproj'), '-c', 'Release', '--no-build', '--', $ManagedDir)
     $bindingCheckOutput = & dotnet @bindingArgs 2>&1
     $bindingExitCode = $LASTEXITCODE
     $bindingCheckOutput | ForEach-Object { Write-Host "  $_" }
     if ($bindingExitCode -ne 0) {
         $failures.Add('game binding metadata check failed')
         Write-Host '  [FAIL] game binding metadata check failed' -ForegroundColor Red
-    }
-    elseif ($bindingCheckOutput -match '\[SKIP\]') {
-        Write-Host '  [skip] game binding metadata check skipped' -ForegroundColor Yellow
     }
     else {
         Write-Host '  [ok]   game binding metadata check passed' -ForegroundColor Green

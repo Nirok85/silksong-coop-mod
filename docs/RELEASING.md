@@ -14,6 +14,7 @@ for the exact artifacts that were released.
 | Git + write access to `Nirok85/silksong-coop-mod` | `git push --dry-run origin master` |
 | `gh` authenticated | `gh auth status` |
 | .NET SDK 8 (also used for `netstandard2.1`) | `dotnet --version` |
+| PowerShell 7.2 or newer, including for the Bash wrapper | `pwsh --version` |
 | Silksong installed (for the game's managed DLLs) | see `ManagedDir` below |
 
 `git` authenticates through `gh`:
@@ -105,13 +106,13 @@ versions refuse to connect, so both players must update.
 bash scripts/package-release.sh dist
 ```
 
-On Windows the same archives are produced by:
+The Bash wrapper invokes the same PowerShell packager. It is also available directly:
 
 ```powershell
 pwsh ./scripts/package-release.ps1 -ManagedDir "<game_dir>\Hollow Knight Silksong_Data\Managed" -BepInExSha256 <pinned-hash>
 ```
 
-`-OutputDir` is optional; when the script is launched with `powershell -File` and
+`-OutputDir` is optional; when the script is launched with `pwsh -File` and
 the parameter is omitted, it defaults to `<repo>/dist`.
 
 Produces, with the version read from `SilksongCoop.Mod.csproj`:
@@ -119,7 +120,7 @@ Produces, with the version read from `SilksongCoop.Mod.csproj`:
 | File | Contents |
 |---|---|
 | `dist/SilksongCoop_vX.Y.Z.zip` | Windows, self-contained (BepInEx 5.4.21 x64 bundled) + docs/licenses |
-| `dist/SilksongCoop_vX.Y.Z_plugin-only.zip` | the two DLLs + config example + licenses + docs in `BepInEx/plugins/SilksongCoop/` |
+| `dist/SilksongCoop_vX.Y.Z_plugin-only.zip` | the two DLLs and matching portable PDBs, config example, licenses and docs in `BepInEx/plugins/SilksongCoop/` |
 | `dist/SilksongCoop_vX.Y.Z_Thunderstore.zip` | Thunderstore / r2modman / Gale mod manager package (`manifest.json`, `icon.png`, docs in root; DLLs, PDBs, config example in `plugins/SilksongCoop/`) |
 | `dist/SilksongCoop_vX.Y.Z_SHA256SUMS.txt` | hashes of all three archives |
 
@@ -129,11 +130,12 @@ The Thunderstore archive (`SilksongCoop_vX.Y.Z_Thunderstore.zip`) is built speci
 - **Root files**: `manifest.json`, `icon.png`, `README.md`, `CHANGELOG.md`, `LICENSE`.
 - **Mod files**: `plugins/SilksongCoop/SilksongCoop.Mod.dll`, `plugins/SilksongCoop/SilksongCoop.Core.dll`, matching `.pdb` symbols, and `com.silksong.coop.cfg.example`.
 - **Prohibited files**: No loader binaries (`winhttp.dll`, `doorstop_config.ini`), no `BepInEx/` directory, and no active `com.silksong.coop.cfg`.
-- **Manifest schema**: Follows the Thunderstore JSON schema (`name`: `"SilksongCoop"`, `version_number`: dynamically matched from `SilksongCoop.Mod.csproj`, `website_url`, `description` <= 250 characters, `dependencies`: `["BepInEx-BepInExPack-5.4.2100"]`).
-- **Icon**: Square 256×256 pixels PNG (< 256 KB).
+- **Manifest schema**: Follows the Thunderstore JSON schema (`name`: `"SilksongCoop"`, `version_number`: dynamically matched from `SilksongCoop.Mod.csproj`, `website_url`, `description` <= 250 characters, `dependencies`: `["silksong_modding-BepInExPack_Silksong-1.0.3"]`).
+- **Icon**: Square 256×256 pixels PNG (up to 256 KiB).
+- **Dependency**: [BepInExPack for Silksong](https://thunderstore.io/c/hollow-knight-silksong/p/silksong_modding/BepInExPack_Silksong/). The local ZIP check validates the manifest and files. Check import and dependency installation separately in clean r2modman and Gale profiles.
 
 The script downloads BepInEx unless `BEPINEX_ZIP` points at a local copy;
-`SKIP_BUNDLE=1` builds only the plugin-only package. A caller-provided archive
+`SKIP_BUNDLE=1` (or `-SkipBundle`) builds the plugin-only and Thunderstore ZIPs. Use a separate output directory for this mode. A caller-provided archive
 **must** be pinned with `-BepInExSha256`/`BEPINEX_SHA256`; the script refuses to
 build otherwise (`-AllowUnpinnedBepInEx` / `ALLOW_UNPINNED_BEPINEX=1` exists only
 for local tests, never for a release). A downloaded archive is checked against the
@@ -145,13 +147,16 @@ Verify the produced files before tagging:
 
 ```powershell
 pwsh ./scripts/verify-artifacts.ps1 -Version X.Y.Z
-# If artifacts were written elsewhere, pass -Directory <artifact-directory>.
+# For two-archive mode, pass -SkipBundle. Use -Directory for a custom output path.
 ```
 
-The script checks all three archive hashes, all DLLs and PDBs, the Thunderstore manifest schema and 256x256 icon, the BepInEx injector files, ensures no active config or loader files pollute the packages, and rejects
-archives that accidentally contain proprietary game assemblies. It reads `dist/`
-by default and refuses a `-Version` that does not match the version in
-`src/SilksongCoop.Mod/SilksongCoop.Mod.csproj`.
+The packager validates its staged ZIPs before copying them to the output
+directory. The standalone verifier checks SHA-256, exact file layouts,
+AssemblyVersion, FileVersion and the compiled PluginVersion. It matches each
+portable PDB to its DLL by debug identity and validates mapped source paths.
+A synthetic configuration must keep its hash after unpacking each archive.
+Use the matching PDB in a managed debugger to resolve source lines when the
+runtime log omits them.
 
 ## 4. Commit, tag, push
 
