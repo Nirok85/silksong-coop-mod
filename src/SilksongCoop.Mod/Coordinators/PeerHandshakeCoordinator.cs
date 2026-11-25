@@ -37,6 +37,7 @@ namespace SilksongCoop.Mod.Coordinators
         private readonly Dictionary<NetworkPeerId, Guid> _walletPeerInstances = new();
         private readonly Dictionary<NetworkPeerId, bool> _walletPeerBootstrapCompleted = new();
         private readonly HashSet<NetworkPeerId> _initialStateSent = new();
+        private readonly HashSet<NetworkPeerId> _remoteCatchUpComplete = new();
         private readonly Dictionary<NetworkPeerId, BenchCheckpointSyncPacket> _pendingCheckpoints = new();
         private readonly Dictionary<NetworkPeerId, WalletSeedRetryState> _walletSeedOutstanding = new();
         private readonly WalletSeedAssembler _walletSeedAssembler = new();
@@ -85,8 +86,7 @@ namespace SilksongCoop.Mod.Coordinators
         public bool AwaitingWalletSeed => _awaitingWalletSeed;
 
         internal bool IsPeerReady(NetworkPeerId peer) =>
-            _initialStateSent.Contains(peer) && !_walletSeedOutstanding.ContainsKey(peer) &&
-            !_catchUpMarkers.ContainsKey(peer) && !_awaitingWalletSeed;
+            GetLocalStage(peer) == LocalSyncStage.InitialStateQueued && _remoteCatchUpComplete.Contains(peer);
         public BenchCheckpointSyncPacket? LastBenchCheckpoint => _lastBenchCheckpoint;
         public string? WalletRoom => _walletRoom;
         public PlayerData? WalletSave => _walletSave;
@@ -149,6 +149,7 @@ namespace SilksongCoop.Mod.Coordinators
             _lastBenchCheckpoint = null;
             _benchSave = null;
             _walletPeerInstances.Clear();
+            _walletPeerBootstrapCompleted.Clear();
         }
 
         public void Dispose()
@@ -169,6 +170,7 @@ namespace SilksongCoop.Mod.Coordinators
             _readySent.Clear();
             _readyForCatchUp.Clear();
             _initialStateSent.Clear();
+            _remoteCatchUpComplete.Clear();
             _pendingCheckpoints.Clear();
             _initializedVitalsForConnection = false;
             _awaitingWalletSeed = false;
@@ -179,9 +181,11 @@ namespace SilksongCoop.Mod.Coordinators
         {
             _readySent.Remove(peer);
             _readyForCatchUp.Remove(peer);
-            _walletPeerInstances.Remove(peer);
+            // Drop connection readiness, but keep the save identity and committed currency
+            // watermark until the next handshake tells us whether this is a different save.
             _walletPeerBootstrapCompleted.Remove(peer);
             _initialStateSent.Remove(peer);
+            _remoteCatchUpComplete.Remove(peer);
             _pendingCheckpoints.Remove(peer);
             _walletSeedOutstanding.Remove(peer);
             _catchUpMarkers.Remove(peer);
@@ -254,9 +258,10 @@ namespace SilksongCoop.Mod.Coordinators
                 if (_readyForCatchUp.TryGetValue(peer, out var saveInstance) && _initialStateSent.Add(peer))
                 {
                     bool existingPeer = _walletPeerInstances.TryGetValue(peer, out var previousSave);
-                    bool resumedPeer = existingPeer && previousSave == saveInstance &&
+                    bool samePeerSave = existingPeer && previousSave == saveInstance;
+                    bool resumedPeer = samePeerSave &&
                         _walletPeerBootstrapCompleted.TryGetValue(peer, out var bootstrapCompleted) && bootstrapCompleted;
-                    if (resumedPeer && _vitalsSyncManagerProvider()?.CanResumeCurrencyPeer(peer) == false)
+                    if (samePeerSave && _vitalsSyncManagerProvider()?.CanResumeCurrencyPeer(peer) == false)
                     {
                         SilksongCoopPlugin.LogWarn($"[HandshakeCoordinator] Cannot resume wallet sync for {peer}: currency journal exhausted.");
                         if (transport is SteamP2PTransport steam)
@@ -273,9 +278,12 @@ namespace SilksongCoop.Mod.Coordinators
                     {
                         if (_inventorySync is InventorySyncService concrete)
                             concrete.ResetCounterPeer(peer);
-                        _vitalsSync.ResetCurrencyPeer(peer);
-                        if (existingPeer || session.IsHost)
-                            _vitalsSyncManagerProvider()?.ForgetCurrencyPeer(peer);
+                        if (!samePeerSave)
+                        {
+                            _vitalsSync.ResetCurrencyPeer(peer);
+                            if (existingPeer || session.IsHost)
+                                _vitalsSyncManagerProvider()?.ForgetCurrencyPeer(peer);
+                        }
                         if (session.IsHost)
                         {
                             var seed = _vitalsSync.CaptureWalletSeed(transport.LocalPeerId, session.RemotePeerIds);
@@ -287,6 +295,7 @@ namespace SilksongCoop.Mod.Coordinators
                         }
                         else if (session.RemotePeerId == peer)
                         {
+                            _vitalsSync.EnsureWalletSeedCollection();
                             _awaitingWalletSeed = true;
                             _awaitingWalletSeedSince = Time.unscaledTime;
                         }
@@ -330,7 +339,8 @@ namespace SilksongCoop.Mod.Coordinators
 
         private bool PumpCatchUpMarker(INetworkTransport transport, NetworkPeerId peer)
         {
-            if (_walletSeedOutstanding.ContainsKey(peer) ||
+            if ((_awaitingWalletSeed && _sessionService.SessionState.RemotePeerId == peer) ||
+                _walletSeedOutstanding.ContainsKey(peer) ||
                 !_catchUpMarkers.TryGetValue(peer, out var pending) ||
                 !_readyForCatchUp.TryGetValue(peer, out var saveInstance))
                 return true;
@@ -379,9 +389,10 @@ namespace SilksongCoop.Mod.Coordinators
 
         public void HandleCatchUpComplete(NetworkPeerId peer, Guid completedInstance)
         {
-            if (completedInstance == _walletSaveInstance)
+            if (completedInstance != Guid.Empty && completedInstance == _walletSaveInstance)
             {
-                SilksongCoopPlugin.LogInfo($"[HandshakeCoordinator] Initial currency-channel marker received from {peer.DisplayName}.");
+                if (_remoteCatchUpComplete.Add(peer))
+                    SilksongCoopPlugin.LogInfo($"[HandshakeCoordinator] Initial currency-channel marker received from {peer.DisplayName}.");
             }
             else
             {
@@ -399,7 +410,7 @@ namespace SilksongCoop.Mod.Coordinators
                 // lazily so an incoming seed is never silently dropped.
                 if (!_awaitingWalletSeed)
                 {
-                    _vitalsSync.BeginWalletSeed();
+                    _vitalsSync.EnsureWalletSeedCollection();
                     _awaitingWalletSeed = true;
                     _awaitingWalletSeedSince = Time.unscaledTime;
                 }

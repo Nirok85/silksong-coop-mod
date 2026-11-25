@@ -12,10 +12,15 @@ namespace SilksongCoop.Core.State
         private bool _collectingWalletSeed;
         public bool WalletSeedOverflow { get; private set; }
 
-        public void BeginWalletSeed()
+        public void BeginWalletSeed() => BeginWalletSeed(keepCurrentCapture: false);
+
+        public void EnsureWalletSeedCollection() => BeginWalletSeed(keepCurrentCapture: true);
+
+        private void BeginWalletSeed(bool keepCurrentCapture)
         {
             lock (_transactionLock)
             {
+                if (keepCurrentCapture && _collectingWalletSeed) return;
                 _seedTransactions.Clear();
                 WalletSeedOverflow = false;
                 _collectingWalletSeed = true;

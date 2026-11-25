@@ -11,7 +11,7 @@ using SilksongCoop.Mod.Networking;
 using SilksongCoop.Mod.Services;
 using UnityEngine;
 
-internal static class Program
+internal static partial class Program
 {
     private static readonly NetworkPeerId A = new(2);
     private static readonly NetworkPeerId B = new(3);
@@ -29,7 +29,9 @@ internal static class Program
             ("Steam seed timeout isolates the expired guest", SteamGuestSeedTimeout),
             ("Peer reset cancels pending output", ResetCancelsOutput),
             ("Repeated received seed cannot replace committed wallet", DuplicateSeed),
-            ("Interrupted assembly cannot mutate wallet", InterruptedAssembly)
+            ("Interrupted assembly cannot mutate wallet", InterruptedAssembly),
+            ("Sol: reconnect reapplies only a complete replacement seed", SolReconnectAppliesReplacementSeed),
+            ("Sol: reconnect seed retains same-save guest watermarks", SolReconnectRetainsGuestWatermark)
         };
 
         int passed = 0;
