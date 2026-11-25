@@ -72,9 +72,9 @@ namespace SilksongCoop.Core.Networking
 
             // Smooth transition
             if (targetHz < _currentTickHz)
-                _currentTickHz = Math.Max(_minTickHz, _currentTickHz - 2f);
+                _currentTickHz = Math.Max(targetHz, _currentTickHz - 2f);
             else if (targetHz > _currentTickHz)
-                _currentTickHz = Math.Min(_maxTickHz, _currentTickHz + 1f);
+                _currentTickHz = Math.Min(targetHz, _currentTickHz + 1f);
 
             if (_currentTickHz < _minTickHz) _currentTickHz = _minTickHz;
             if (_currentTickHz > _maxTickHz) _currentTickHz = _maxTickHz;
