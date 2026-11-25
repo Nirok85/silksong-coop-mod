@@ -217,10 +217,13 @@ namespace SilksongCoop.Mod
                     // code hidden: the host is still listening and must be able to share the
                     // same code again. A deliberate Disconnect() reports GracefulDisconnect
                     // and must not re-enter the hosting state.
-                    if (wasHost && (reason == DisconnectReason.Timeout ||
-                                    reason == DisconnectReason.PeerDisconnected))
+                    bool stillHosting = wasHost && (reason == DisconnectReason.Timeout ||
+                                                   reason == DisconnectReason.PeerDisconnected);
+                    if (stillHosting)
                     {
-                        SessionState?.SetHosting(transport.LocalPeerId, hostRoomCode ?? string.Empty);
+                        SessionState.SetHosting(transport.LocalPeerId, hostRoomCode ?? string.Empty);
+                        if (transport is SteamP2PTransport steam && steam.CurrentLobbyId.m_SteamID != 0)
+                            SessionState.SteamLobbyId = steam.CurrentLobbyId.m_SteamID;
                         MenuUI?.SetStatusMessage(reason == DisconnectReason.Timeout
                             ? Loc.T("Partner timed out — still hosting. Share the same room code to reconnect.")
                             : Loc.T("Partner left — still hosting. Share the same room code to reconnect."));
@@ -258,6 +261,8 @@ namespace SilksongCoop.Mod
                             MenuUI?.SetStatusMessage(Loc.T("Connection lost. Max reconnect attempts reached."));
                         }
                     }
+
+                    _sessionService?.OnTransportEnded(transport, reason, stillHosting);
                 }
                 catch (Exception ex)
                 {

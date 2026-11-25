@@ -83,6 +83,10 @@ namespace SilksongCoop.Mod.Coordinators
 
         public Guid WalletSaveInstance => _walletSaveInstance;
         public bool AwaitingWalletSeed => _awaitingWalletSeed;
+
+        internal bool IsPeerReady(NetworkPeerId peer) =>
+            _initialStateSent.Contains(peer) && !_walletSeedOutstanding.ContainsKey(peer) &&
+            !_catchUpMarkers.ContainsKey(peer) && !_awaitingWalletSeed;
         public BenchCheckpointSyncPacket? LastBenchCheckpoint => _lastBenchCheckpoint;
         public string? WalletRoom => _walletRoom;
         public PlayerData? WalletSave => _walletSave;

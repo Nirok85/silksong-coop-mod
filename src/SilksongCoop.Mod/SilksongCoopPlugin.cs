@@ -160,6 +160,8 @@ namespace SilksongCoop.Mod
         // Auto-reconnect state
         private bool _reconnectPending;
         private float _nextReconnectTime;
+        private SessionService? _sessionService;
+        public ISessionLifecycle? SessionLifecycle => _sessionService;
         private int _reconnectAttempts;
         private bool _reconnectIsSteam;
         private string? _reconnectAddress;
@@ -305,6 +307,7 @@ namespace SilksongCoop.Mod
                     Logger.LogError("[Coop] Composition error: SessionService.SessionState is not the plugin's SessionState. " +
                         "The UI and network managers would observe different session state (Connected/RemotePeerId).");
                 }
+                _sessionService = sessionService;
                 Container.RegisterSingleton<ISessionService>(_ => sessionService);
             }
 
@@ -332,6 +335,8 @@ namespace SilksongCoop.Mod
             if (SteamTransport != null)
             {
                 BindTransportEvents(SteamTransport);
+                SteamTransport.LobbyReady += (generation, lobbyId) =>
+                    _sessionService?.OnSteamLobbyCreated(SteamTransport, generation, lobbyId);
             }
 
             // Initialize Harmony. Patch one class at a time: PatchAll() aborts on the first
@@ -585,71 +590,48 @@ namespace SilksongCoop.Mod
             _reconnectAddress = null;
         }
 
+        internal void OnReconnectAttemptFailed()
+        {
+            _reconnectAttempts++;
+            if (_reconnectAttempts < Math.Clamp(MaxReconnectAttemptsConfig?.Value ?? 5, 1, 10))
+            {
+                _reconnectPending = true;
+                _nextReconnectTime = Time.unscaledTime + 4f;
+            }
+            else
+            {
+                _reconnectPending = false;
+                MenuUI?.SetStatusMessage(Loc.T("Connection lost. Max reconnect attempts reached."));
+            }
+        }
+
         /// <summary>
         /// Sets the active network transport (Steam P2P or UDP).
         /// </summary>
         /// <param name="transport">The transport to use for network communication.</param>
-        public void SetActiveTransport(INetworkTransport transport)
-        {
-            if (transport == null)
-            {
-                Logger.LogWarning("[Coop] SetActiveTransport called with null transport");
-                return;
-            }
+        public void SetActiveTransport(INetworkTransport transport) => _sessionService?.SwitchTransport(transport);
 
-            var oldTransport = ActiveTransport;
-            if (ReferenceEquals(oldTransport, transport))
-                return;
-
-            // Close the old transport before switching. Some transports raise
-            // PeerDisconnected synchronously here; the explicit cleanup below also covers
-            // the asynchronous UDP path, whose event is ignored once ActiveTransport has
-            // changed. Without this, an old clone and its inventory session could survive
-            // into the new session.
-            bool switchedService = false;
-            if (Container != null && Container.TryResolve(out ITransportService? ts) && ts != null)
-            {
-                // TransportService closes the previous transport and updates the instance
-                // the orchestrators resolve, so both views stay in sync.
-                ts.SetActiveTransport(transport);
-                switchedService = true;
-            }
-
-            if (!switchedService && oldTransport != null)
-            {
-                try
-                {
-                    oldTransport.Disconnect();
-                }
-                catch (Exception ex)
-                {
-                    Logger.LogWarning($"[Coop] Failed to close previous transport: {ex.Message}");
-                }
-            }
-
-            PrepareForNewSession();
-
-            ActiveTransport = transport;
-            string transportType = transport is SteamP2PTransport ? "Steam" : "UDP";
-            Logger.LogInfo($"[Coop] Active transport changed from {(oldTransport == null ? "null" : (oldTransport is SteamP2PTransport ? "Steam" : "UDP"))} to {transportType}");
-        }
+        internal void SetTransportReference(INetworkTransport transport) => ActiveTransport = transport;
 
         /// <summary>
         /// Clears the previous connection's clone, inventory dedup and remote peer state
         /// before starting a new host/join attempt. Reused when switching transports or
         /// reconnecting on the same transport.
         /// </summary>
-        public void PrepareForNewSession()
+        public void PrepareForNewSession() => _sessionService?.PrepareNewSession();
+
+        private void ResetSessionPeers()
         {
             ResetPeerReadiness();
             _vitalsSyncManager?.OnSessionEnded();
+            _remoteScenes.Clear();
+            PacketRouter?.Clear();
             CloneSpawner?.ResetAllClones();
             InventorySync?.ResetSessionState();
             EnemySync?.ResetSession();
             QuestStateSync?.ResetSession();
             VitalsSync?.ClearRemotePeers();
             DeathCoordinator?.ClearRemotePeers();
-            SessionState?.SetDisconnected(DisconnectReason.GracefulDisconnect);
 
             if (_reviveInvulnerabilityActive)
             {
@@ -674,41 +656,20 @@ namespace SilksongCoop.Mod
         /// death state and spectator view behind until the next session.
         /// </summary>
         public void DisconnectFromSession(DisconnectReason reason = DisconnectReason.GracefulDisconnect,
-            bool respawnSpectator = true)
+            bool respawnSpectator = true) => _sessionService?.Disconnect(reason, respawnSpectator);
+
+        internal void CleanupClosedSession(DisconnectReason reason, bool respawnSpectator)
         {
             try
             {
-                // Capture the death state before it is overwritten by SetDisconnected.
                 bool recoveringFromSpectator =
                     DeathCoordinator?.CurrentState == DeathState.Spectating ||
                     DeathCoordinator?.CurrentState == DeathState.RespawningAtPartner;
 
-                // Mark the session ended FIRST: Steam delivers its disconnect callback
-                // synchronously from Disconnect(), and the transport handler must not run
-                // the same teardown twice.
-                SessionState?.SetDisconnected(reason);
-                ResetPeerReadiness();
-
-                try
-                {
-                    ActiveTransport?.Disconnect();
-                }
-                catch (Exception ex)
-                {
-                    Logger.LogWarning($"[Coop] Failed to close transport: {ex.Message}");
-                }
-
+                ResetSessionPeers();
                 ResetDesyncTracking();
-                _vitalsSyncManager?.OnSessionEnded();
                 EventBus?.Publish(new SessionEndedEvent { Reason = reason });
                 MenuUI?.Diagnostics?.OnSessionEnded();
-
-                CloneSpawner?.ResetAllClones();
-                VitalsSync?.ClearRemotePeers();
-                DeathCoordinator?.ClearRemotePeers();
-                InventorySync?.ResetSessionState();
-                EnemySync?.ResetSession();
-                QuestStateSync?.ResetSession();
 
                 bool isWipeOrRecoveryActive = IsTeamWipeInProgress ||
                     DeathCoordinator?.CurrentState == DeathState.TeamWipe;
@@ -995,6 +956,7 @@ namespace SilksongCoop.Mod
                 ActiveTransport?.PollEvents();
                 PumpPeerReadiness();
                 PacketRouter?.DrainDeferredPackets();
+                _sessionService?.Update();
                 _networkOrchestrator?.Update();
                 foreach (var orch in _orchestrators)
                 {
@@ -1015,78 +977,27 @@ namespace SilksongCoop.Mod
                 }
 
                 // Auto-reconnect attempt
-                if (_reconnectPending && Time.unscaledTime >= _nextReconnectTime)
+                if (_reconnectPending && Time.unscaledTime >= _nextReconnectTime &&
+                    _sessionService?.CurrentAttempt.Stage != SessionAttemptStage.ResolvingAddress)
                 {
                     _reconnectPending = false;
-                    string? addr = _reconnectAddress;
-                    bool isSteam = _reconnectIsSteam;
-                    if (!string.IsNullOrEmpty(addr))
+                    if (_reconnectAddress is string address && _sessionService != null)
                     {
-                        try
-                        {
-                            INetworkTransport? transport = isSteam ? (INetworkTransport?)SteamTransport : UdpTransport;
-                            if (transport != null)
-                            {
-                                // A reconnect is always a client join. Keep its peer id
-                                // distinct from the host's without requiring a game restart
-                                // after a previous hosting session used id 1.
-                                if (transport is LiteNetLibTransport udpTransport)
-                                    udpTransport.SetLocalPeerId(2, "Client");
-
-                                SetActiveTransport(transport);
-                                transport.Connect(addr);
-                                SessionState?.SetConnecting(transport.LocalPeerId, addr);
-                                MenuUI?.SetStatusMessage(Loc.T("Reconnecting (attempt {0})...", _reconnectAttempts));
-                                Logger.LogInfo($"[Coop] Auto-reconnect attempt {_reconnectAttempts}");
-                            }
-                            else
-                            {
-                                _reconnectPending = true;
-                                _nextReconnectTime = Time.unscaledTime + 4f;
-                                Logger.LogWarning("[Coop] Auto-reconnect deferred: transport unavailable");
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            Logger.LogError($"[Coop] Auto-reconnect failed: {ex.Message}");
-
-                            // Count failed attempts too: a permanently invalid address must
-                            // not retry every 4 seconds forever.
-                            _reconnectAttempts++;
-                            int maxAttempts = Math.Clamp(MaxReconnectAttemptsConfig?.Value ?? 5, 1, 10);
-                            if (_reconnectAttempts < maxAttempts)
-                            {
-                                _reconnectPending = true;
-                                _nextReconnectTime = Time.unscaledTime + 4f;
-                            }
-                            else
-                            {
-                                _reconnectPending = false;
-                                MenuUI?.SetStatusMessage(Loc.T("Connection lost. Max reconnect attempts reached."));
-                            }
-                        }
+                        var attempt = _sessionService.Reconnect(address, _reconnectIsSteam);
+                        if (attempt.Stage == SessionAttemptStage.Failed && (attempt.Id == 0 || _reconnectIsSteam))
+                            OnReconnectAttemptFailed();
+                        else if (attempt.Stage != SessionAttemptStage.Failed)
+                            MenuUI?.SetStatusMessage(Loc.T("Reconnecting (attempt {0})...", _reconnectAttempts));
                     }
                 }
 
                 // Process pending Steam lobby join from command line
-                if (_pendingSteamLobbyJoin.HasValue && SteamTransport != null)
+                if (_pendingSteamLobbyJoin is ulong lobbyId)
                 {
-                    try
-                    {
-                        SetActiveTransport(SteamTransport);
-                        PrepareForNewSession();
-                        SteamTransport.Connect(_pendingSteamLobbyJoin.Value.ToString());
-                        SessionState?.SetConnecting(SteamTransport.LocalPeerId, _pendingSteamLobbyJoin.Value.ToString());
-                        MenuUI?.SetStatusMessage(Loc.T("Joining Steam Lobby {0}...", _pendingSteamLobbyJoin.Value));
-                    }
-                    catch (Exception ex)
-                    {
-                        Logger.LogError($"[Coop] Failed to join pending Steam lobby: {ex.Message}");
-                    }
-                    finally
-                    {
-                        _pendingSteamLobbyJoin = null;
-                    }
+                    _pendingSteamLobbyJoin = null;
+                    var attempt = _sessionService?.JoinSteam(lobbyId.ToString());
+                    if (attempt?.Stage == SessionAttemptStage.Failed)
+                        Logger.LogWarning($"[Coop] Failed to join pending Steam lobby: {attempt.Value.Error}");
                 }
 
                 SessionState?.AdvanceTick();
@@ -1138,8 +1049,7 @@ namespace SilksongCoop.Mod
         internal void OnLeavingSave()
         {
             CancelReconnect();
-            if (SessionState != null && SessionState.Status != SessionStatus.Disconnected)
-                DisconnectFromSession(respawnSpectator: false);
+            DisconnectFromSession(respawnSpectator: false);
             VitalsSync?.ClearClaimedPickups();
             _departedSceneHandle = null;
             HandshakeCoordinator?.OnSessionEnded();

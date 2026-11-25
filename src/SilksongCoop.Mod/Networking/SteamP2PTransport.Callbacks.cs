@@ -31,6 +31,7 @@ namespace SilksongCoop.Mod.Networking
 
         private void OnLobbyCreated(LobbyCreated_t callback, bool ioFailure)
         {
+            if (!_creatingLobby) return;
             _creatingLobby = false;
             var createdLobby = new CSteamID(callback.m_ulSteamIDLobby);
             if (ioFailure || callback.m_eResult != EResult.k_EResultOK || createdLobby == CSteamID.Nil)
@@ -49,6 +50,7 @@ namespace SilksongCoop.Mod.Networking
             SteamMatchmaking.SetLobbyData(_lobbyId, LobbyProtocolKey, NetworkProtocol.Version.ToString());
             SteamMatchmaking.SetLobbyData(_lobbyId, LobbyGameVersionKey, _gameVersion);
             SteamMatchmaking.SetLobbyData(_lobbyId, LobbyMaxPlayersKey, _maxPlayers.ToString());
+            LobbyReady?.Invoke(_sessionGeneration, _lobbyId.m_SteamID);
         }
 
         private void OnLobbyEntered(LobbyEnter_t callback)
@@ -64,25 +66,24 @@ namespace SilksongCoop.Mod.Networking
                     _earlyHostLobbyEntries.Add(enteredLobby);
                 return;
             }
-            bool isOwnHostLobby = IsHost && _lobbyId != CSteamID.Nil && _lobbyId == enteredLobby;
-            if (!isOwnHostLobby)
+            // This broadcast cannot identify the JoinLobby call that produced it.
+            // It is only used to leave lobbies that belong to expired requests.
+            if (enteredLobby != _lobbyId && enteredLobby.m_SteamID != _requestedLobbyId &&
+                callback.m_EChatRoomEnterResponse == (uint)EChatRoomEnterResponse.k_EChatRoomEnterResponseSuccess)
             {
-                // The user may have switched transports or started another join while
-                // JoinLobby was in flight; never let an old callback switch transports
-                // back or enter a lobby other than the one currently requested.
-                if (_lobbyRequestGeneration != _sessionGeneration ||
-                    (_requestedLobbyId != 0 && enteredLobby.m_SteamID != _requestedLobbyId))
-                {
-                    try { SteamMatchmaking.LeaveLobby(enteredLobby); } catch { /* best-effort */ }
-                    return;
-                }
-                _lobbyRequestGeneration = -1;
+                try { SteamMatchmaking.LeaveLobby(enteredLobby); } catch { /* best-effort */ }
             }
+        }
 
-            if (callback.m_EChatRoomEnterResponse != (uint)EChatRoomEnterResponse.k_EChatRoomEnterResponseSuccess)
+        private void OnLobbyJoinResult(LobbyEnter_t callback, bool ioFailure)
+        {
+            var enteredLobby = new CSteamID(callback.m_ulSteamIDLobby);
+            if (IsHost || _requestedLobbyId == 0) return;
+            if (!ioFailure && enteredLobby.m_SteamID != _requestedLobbyId) return;
+
+            if (ioFailure || callback.m_EChatRoomEnterResponse != (uint)EChatRoomEnterResponse.k_EChatRoomEnterResponseSuccess)
             {
                 Logger?.LogWarning($"Failed to enter lobby: {callback.m_EChatRoomEnterResponse}");
-                _lobbyRequestGeneration = -1;
                 _requestedLobbyId = 0;
                 _connectionAttemptStartMs = 0;
                 try { SteamMatchmaking.LeaveLobby(enteredLobby); } catch { /* best-effort */ }
@@ -120,14 +121,12 @@ namespace SilksongCoop.Mod.Networking
                         $"[Steam] Refusing incompatible lobby: mod='{modName}', version='{modVersion}', protocol='{protocolText}' (local {NetworkProtocol.Version})");
                     try { SteamMatchmaking.LeaveLobby(_lobbyId); } catch { /* best-effort */ }
                     _lobbyId = CSteamID.Nil;
-                    _lobbyRequestGeneration = -1;
                     _requestedLobbyId = 0;
                     _connectionAttemptStartMs = 0;
                     OnPeerDisconnected?.Invoke(new NetworkPeerId(0), DisconnectReason.VersionMismatch);
                     return;
                 }
 
-                SilksongCoopPlugin.Instance?.SetActiveTransport(this);
                 CSteamID hostId = SteamMatchmaking.GetLobbyOwner(_lobbyId);
                 if (hostId == CSteamID.Nil)
                 {
@@ -217,35 +216,9 @@ namespace SilksongCoop.Mod.Networking
             if (_lobbyId != CSteamID.Nil && _lobbyId == callback.m_steamIDLobby)
                 return;
 
-            CancelLobbyCreation();
-            IsHost = false;
-            _protocolRejectedPeer = CSteamID.Nil;
-            _additionalRejectedPeers.Clear();
-            ClearAdditionalPeers(DisconnectReason.GracefulDisconnect, notify: false);
-            _requestedLobbyId = callback.m_steamIDLobby.m_SteamID;
-            ResetReliableQueues();
-            _lobbyRequestGeneration = ++_sessionGeneration;
-            SilksongCoopPlugin.Instance?.SetActiveTransport(this);
-            SilksongCoopPlugin.Instance?.PrepareForNewSession();
-
-            // Accepting an invite while hosting/connected must not leak the old lobby.
-            if (_lobbyId != CSteamID.Nil && _lobbyId != callback.m_steamIDLobby)
-            {
-                try { SteamMatchmaking.LeaveLobby(_lobbyId); } catch { /* best-effort */ }
-                _lobbyId = CSteamID.Nil;
-            }
-            if (_remoteSteamId != CSteamID.Nil)
-            {
-                try { SteamNetworking.CloseP2PSessionWithUser(_remoteSteamId); } catch { /* best-effort */ }
-                _remoteSteamId = CSteamID.Nil;
-            }
-            _peerConnectNotified = false;
-            IsConnected = false;
-            MarkConnectedPeersDirty();
-
-            SilksongCoopPlugin.Instance?.SessionState?.SetConnecting(LocalPeerId, callback.m_steamIDLobby.m_SteamID.ToString());
-            _connectionAttemptStartMs = NowMs();
-            SteamMatchmaking.JoinLobby(callback.m_steamIDLobby);
+            var result = SilksongCoopPlugin.Instance?.SessionLifecycle?.JoinSteam(callback.m_steamIDLobby.m_SteamID.ToString());
+            if (result?.Stage == Services.SessionAttemptStage.Failed)
+                Logger?.LogWarning($"[Steam] Invite join failed: {result.Value.Error}");
         }
 
         private void OnLobbyChatUpdate(LobbyChatUpdate_t callback)

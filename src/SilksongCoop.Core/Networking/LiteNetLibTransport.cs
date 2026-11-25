@@ -393,7 +393,7 @@ namespace SilksongCoop.Core.Networking
         /// Sets the room code for connection authentication.
         /// Must be called before StartHost or Connect.
         /// </summary>
-        public void SetRoomCode(string roomCode)
+        public void SetRoomCode(string? roomCode)
         {
             _roomCode = roomCode;
         }
@@ -503,67 +503,23 @@ namespace SilksongCoop.Core.Networking
         /// <param name="addressOrCode">The IP address:port or room code to connect to.</param>
         public void Connect(string addressOrCode)
         {
-            IPAddress targetIp;
-            int targetPort;
+            if (!UdpJoinTarget.TryParse(addressOrCode, 7777, out var target, out var error, allowBareHostname: false))
+                throw new ArgumentException(error, nameof(addressOrCode));
 
-            // Reject deprecated 8-character compact codes (weak 2-bit CRC)
-            if (RoomCodeCodec.IsDeprecatedCode(addressOrCode))
+            IPEndPoint endpoint;
+            try { endpoint = target!.ResolveAsync().GetAwaiter().GetResult(); }
+            catch (SocketException ex)
             {
-                throw new ArgumentException(
-                    "8-character room codes are deprecated due to weak security. " +
-                    "Please use the 12-character code format (SK-XXXX-XXXX-XXXX).",
-                    nameof(addressOrCode));
+                throw new ArgumentException("Failed to resolve UDP hostname.", nameof(addressOrCode), ex);
             }
+            Connect(endpoint, target.RoomCode);
+        }
 
-            if (RoomCodeCodec.TryCanonicalize(addressOrCode, out string canonicalCode))
-            {
-                RoomCodeCodec.TryDecode(canonicalCode, out IPAddress decodedIp, out int decodedPort);
-                targetIp = decodedIp;
-                targetPort = decodedPort;
-                // BUG-B2: store the CANONICAL code form — the host HMACs against its own
-                // Encode() output, so both sides must key the challenge-response on the
-                // exact same string (the raw input may differ in case/hyphenation).
-                // TryCanonicalize preserves the random secret suffix (issue #1.1): the
-                // legacy 12-character code is derivable from IP:port and is not a secret.
-                _roomCode = canonicalCode;
-            }
-            else
-            {
-                // BUG-N3: direct IP:port connection — drop any room code left over from a
-                // previous hosting/join attempt. Otherwise the client advertises "I have a
-                // code" in the handshake and the host challenges it with its own code, so
-                // the HMAC never matches and the connection is refused forever.
-                _roomCode = null;
-
-                // Parse standard host:port or IP:port
-                string[] parts = addressOrCode.Split(':');
-                if (parts.Length == 2 && int.TryParse(parts[1], out int p))
-                {
-                    targetPort = p;
-                    if (!IPAddress.TryParse(parts[0], out targetIp!))
-                    {
-                        try
-                        {
-                            var addresses = Dns.GetHostAddresses(parts[0]);
-                            if (addresses.Length == 0)
-                                throw new ArgumentException($"DNS resolution returned no addresses for: {parts[0]}");
-                            targetIp = addresses[0];
-                        }
-                        catch (Exception ex) when (ex is SocketException || ex is ArgumentException)
-                        {
-                            throw new ArgumentException($"Failed to resolve hostname '{parts[0]}': {ex.Message}", nameof(addressOrCode), ex);
-                        }
-                    }
-                }
-                else if (IPAddress.TryParse(addressOrCode, out targetIp!))
-                {
-                    targetPort = 7777;
-                }
-                else
-                {
-                    throw new ArgumentException("Invalid address or room code.", nameof(addressOrCode));
-                }
-            }
+        public void Connect(IPEndPoint endpoint, string? canonicalRoomCode)
+        {
+            if (endpoint == null) throw new ArgumentNullException(nameof(endpoint));
+            if (endpoint.AddressFamily != AddressFamily.InterNetwork || endpoint.Port == 0)
+                throw new ArgumentException("UDP requires an IPv4 endpoint with a nonzero port.", nameof(endpoint));
 
             lock (_lock)
             {
@@ -594,7 +550,8 @@ namespace SilksongCoop.Core.Networking
                     _boundPort = ((IPEndPoint)socket.LocalEndPoint!).Port;
                     _socket = socket;
 
-                    _remoteEndPoint = new IPEndPoint(targetIp, targetPort);
+                    _remoteEndPoint = endpoint;
+                    _roomCode = canonicalRoomCode;
                     _remotePeerId = null;
                     _isHost = false;
                     _isConnected = false;

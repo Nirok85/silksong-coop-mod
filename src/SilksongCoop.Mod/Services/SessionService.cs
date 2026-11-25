@@ -1,103 +1,316 @@
 using System;
+using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
+using System.Threading.Tasks;
 using SilksongCoop.Core.Events;
 using SilksongCoop.Core.Networking;
 using SilksongCoop.Core.State;
 using SilksongCoop.Mod.Networking;
-using UnityEngine;
 
 namespace SilksongCoop.Mod.Services
 {
-    public class SessionService : ISessionService
+    public sealed class SessionService : ISessionLifecycle
     {
         private readonly IEventBus _eventBus;
-        private readonly ITransportService _transportService;
+        private readonly ITransportService _transports;
         private readonly SilksongCoopPlugin _plugin;
+        private readonly Func<UdpJoinTarget, Task<IPEndPoint>> _resolveUdp;
+        private (long Id, UdpJoinTarget Target, Task<IPEndPoint> Resolution, bool Reconnecting)? _pendingUdp;
+        private INetworkTransport? _attemptTransport;
+        private int _steamLobbyGeneration;
+        private long _nextId;
 
         public CoopSessionState SessionState { get; }
+        public SessionAttempt CurrentAttempt { get; private set; }
+        public event Action<SessionAttempt>? AttemptChanged;
 
         public SessionService(IEventBus eventBus, ITransportService transportService, SilksongCoopPlugin plugin, CoopSessionState sessionState)
+            : this(eventBus, transportService, plugin, sessionState, target => target.ResolveAsync())
+        {
+        }
+
+        internal SessionService(IEventBus eventBus, ITransportService transportService, SilksongCoopPlugin plugin,
+            CoopSessionState sessionState, Func<UdpJoinTarget, Task<IPEndPoint>> resolveUdp)
         {
             _eventBus = eventBus;
-            _transportService = transportService;
+            _transports = transportService;
             _plugin = plugin ?? throw new ArgumentNullException(nameof(plugin));
-            // Share the plugin's single CoopSessionState instead of creating a second one:
-            // UI/hooks use the plugin property while the sync managers use ISessionService.
             SessionState = sessionState ?? throw new ArgumentNullException(nameof(sessionState));
+            _resolveUdp = resolveUdp;
         }
 
-        public void StartHost(int port)
+        public void StartHost(int port) => HostUdp(port);
+        public void StartHostSteam() => HostSteam();
+        public void Connect(string address) => JoinUdp(address);
+        public void ConnectSteam(string lobbyId) => JoinSteam(lobbyId);
+
+        public bool TryParseUdpTarget(string? input, out UdpJoinTarget? target, out string? error) =>
+            UdpJoinTarget.TryParse(input, Math.Clamp(_plugin.DefaultUdpPortConfig?.Value ?? 7777, 1024, 65535),
+                out target, out error);
+
+        public bool TryParseSteamTarget(string? input, out ulong lobbyId) =>
+            SteamP2PTransport.TryParseLobbyId(input, out lobbyId);
+
+        public SessionAttempt HostUdp(int port, IPAddress? advertisedAddress = null, bool requireRoomCode = false)
         {
-            var udp = _transportService.UdpTransport;
-            if (udp == null) return;
-            // Keep the plugin and the injected transport service on the same active
-            // transport; switching only the service left callbacks and managers apart.
-            _plugin.SetActiveTransport(udp);
-            PrepareNewSession();
-            udp.StartHost(port);
-            SessionState.SetHosting(udp.LocalPeerId, $"UDP:{port}");
-            _eventBus.Publish(new SessionStartedEvent { IsHost = true, TransportType = "UDP" });
+            var udp = _transports.UdpTransport;
+            if (udp == null) return Reject("UDP transport not available.");
+            if (port < 1 || port > 65535) return Reject("Invalid UDP port.");
+            if (advertisedAddress != null && advertisedAddress.AddressFamily != AddressFamily.InterNetwork)
+                return Reject("An IPv4 address is required.");
+            if (requireRoomCode && advertisedAddress == null) return Reject("An advertised IPv4 address is required.");
+
+            string? code = advertisedAddress == null ? null : requireRoomCode
+                ? RoomCodeCodec.EncodeWithSecret(advertisedAddress, port)
+                : RoomCodeCodec.Encode(advertisedAddress, port);
+            return Start(udp, code ?? $"UDP:{port}", SessionAttemptStage.Hosting, () =>
+            {
+                udp.SetLocalPeerId(1, "Host");
+                udp.SetRoomCode(code);
+                udp.RequireRoomCode = requireRoomCode;
+                udp.StartHost(port);
+                SessionState.SetHosting(udp.LocalPeerId, code ?? $"UDP:{port}");
+            });
         }
 
-        public void StartHostSteam()
+        public SessionAttempt HostSteam()
         {
-            var steam = _transportService.SteamTransport;
-            if (steam == null) return;
-            _plugin.SetActiveTransport(steam);
-            PrepareNewSession();
-            steam.StartHost();
-            SessionState.SetHosting(steam.LocalPeerId, steam.CurrentLobbyId.m_SteamID.ToString());
+            var steam = _transports.SteamTransport;
+            if (steam == null || !SteamP2PTransport.IsSteamAvailable) return Reject("Steam is offline.");
+            if (CurrentAttempt.Stage == SessionAttemptStage.CreatingLobby) return CurrentAttempt;
+
+            return Start(steam, null, SessionAttemptStage.CreatingLobby, () =>
+            {
+                // Mark the request live so a transport failure has an active session to end.
+                SessionState.SetConnecting(steam.LocalPeerId, string.Empty);
+                steam.StartHost();
+                _steamLobbyGeneration = steam.SessionGeneration;
+            });
+        }
+
+        public SessionAttempt JoinUdp(string input) => JoinUdp(input, reconnecting: false);
+
+        public SessionAttempt JoinSteam(string input) => JoinSteam(input, reconnecting: false);
+
+        public bool CancelAttempt(long attemptId)
+        {
+            if (attemptId != CurrentAttempt.Id) return false;
+            if (CurrentAttempt.Stage == SessionAttemptStage.ResolvingAddress)
+            {
+                AbandonResolution();
+                SetStage(SessionAttemptStage.Cancelled);
+                return true;
+            }
+            if (CurrentAttempt.Stage != SessionAttemptStage.CreatingLobby &&
+                CurrentAttempt.Stage != SessionAttemptStage.Connecting &&
+                CurrentAttempt.Stage != SessionAttemptStage.Synchronizing) return false;
+            Disconnect();
+            return true;
+        }
+
+        internal SessionAttempt Reconnect(string input, bool isSteam) =>
+            isSteam ? JoinSteam(input, reconnecting: true) : JoinUdp(input, reconnecting: true);
+
+        private SessionAttempt JoinSteam(string input, bool reconnecting)
+        {
+            if (!TryParseSteamTarget(input, out ulong lobbyId)) return Reject("Invalid Steam lobby ID.");
+            var steam = _transports.SteamTransport;
+            if (steam == null || !SteamP2PTransport.IsSteamAvailable) return Reject("Steam is offline.");
+            string address = lobbyId.ToString(CultureInfo.InvariantCulture);
+            if (IsJoining(steam, address)) return CurrentAttempt;
+
+            return Start(steam, address, SessionAttemptStage.Connecting, () =>
+            {
+                SessionState.SetConnecting(steam.LocalPeerId, address);
+                SessionState.SteamLobbyId = lobbyId;
+                steam.ConnectLobby(lobbyId);
+            }, reconnecting);
+        }
+
+        private SessionAttempt JoinUdp(string input, bool reconnecting)
+        {
+            var udp = _transports.UdpTransport;
+            if (udp == null) return Reject("UDP transport not available.");
+            if (!TryParseUdpTarget(input, out var parsed, out var error)) return Reject(error!);
+            var target = parsed!;
+            if (IsJoining(udp, target.ConnectionAddress)) return CurrentAttempt;
+
+            AbandonResolution();
+            _attemptTransport = udp;
+            long id = ++_nextId;
+            _pendingUdp = (id, target, _resolveUdp(target), reconnecting);
+            SetAttempt(new SessionAttempt(id, SessionAttemptStage.ResolvingAddress, target.ConnectionAddress));
+            AdvanceResolution();
+            return CurrentAttempt;
+        }
+
+        private bool IsJoining(INetworkTransport transport, string address) =>
+            ReferenceEquals(_attemptTransport, transport) && CurrentAttempt.Address == address &&
+            (CurrentAttempt.Stage == SessionAttemptStage.ResolvingAddress ||
+             CurrentAttempt.Stage == SessionAttemptStage.Connecting ||
+             CurrentAttempt.Stage == SessionAttemptStage.Synchronizing);
+
+        internal void Update()
+        {
+            AdvanceResolution();
+            if (!ReferenceEquals(_attemptTransport, _transports.ActiveTransport)) return;
+            var stage = CurrentAttempt.Stage;
+            if (stage == SessionAttemptStage.Connecting || stage == SessionAttemptStage.Hosting)
+            {
+                if (SessionState.IsConnected) SetStage(SessionAttemptStage.Synchronizing);
+            }
+            if (CurrentAttempt.Stage == SessionAttemptStage.Synchronizing &&
+                SessionState.RemotePeerId is NetworkPeerId peer &&
+                _plugin.HandshakeCoordinator?.IsPeerReady(peer) == true)
+            {
+                SetStage(SessionAttemptStage.PeerReady);
+            }
+        }
+
+        private void AdvanceResolution()
+        {
+            if (!_pendingUdp.HasValue || !_pendingUdp.Value.Resolution.IsCompleted) return;
+            var pending = _pendingUdp.Value;
+            _pendingUdp = null;
+            if (pending.Id != CurrentAttempt.Id) return;
+
+            IPEndPoint endpoint;
+            try { endpoint = pending.Resolution.GetAwaiter().GetResult(); }
+            catch (Exception ex)
+            {
+                SetStage(SessionAttemptStage.Failed, $"Failed to resolve UDP hostname: {ex.Message}");
+                if (pending.Reconnecting) _plugin.OnReconnectAttemptFailed();
+                return;
+            }
+
+            var udp = _transports.UdpTransport!;
+            var result = Start(udp, pending.Target.ConnectionAddress, SessionAttemptStage.Connecting, () =>
+            {
+                udp.SetLocalPeerId(2, "Client");
+                SessionState.SetConnecting(udp.LocalPeerId, pending.Target.ConnectionAddress);
+                udp.Connect(endpoint, pending.Target.RoomCode);
+            }, pending.Reconnecting, pending.Id);
+            if (pending.Reconnecting && result.Stage == SessionAttemptStage.Failed)
+                _plugin.OnReconnectAttemptFailed();
+        }
+
+        private SessionAttempt Start(INetworkTransport transport, string? address, SessionAttemptStage stage,
+            Action open, bool reconnecting = false, long id = 0)
+        {
+            AbandonResolution();
+            if (!reconnecting) _plugin.CancelReconnect();
+            CloseCurrent(DisconnectReason.GracefulDisconnect, respawnSpectator: false);
+            SelectTransport(transport);
+            _attemptTransport = transport;
+            if (id == 0) id = ++_nextId;
+            try { open(); }
+            catch (Exception ex)
+            {
+                CloseCurrent(DisconnectReason.ConnectionFailed, respawnSpectator: false);
+                return SetAttempt(new SessionAttempt(id, SessionAttemptStage.Failed, address, ex.Message));
+            }
+            var attempt = SetAttempt(new SessionAttempt(id, stage, address));
+            if (stage == SessionAttemptStage.Hosting)
+                _eventBus.Publish(new SessionStartedEvent { IsHost = true, TransportType = "UDP" });
+            return attempt;
+        }
+
+        internal void OnSteamLobbyCreated(SteamP2PTransport transport, int generation, ulong lobbyId)
+        {
+            if (!ReferenceEquals(transport, _transports.ActiveTransport) ||
+                !ReferenceEquals(transport, _attemptTransport) || generation != _steamLobbyGeneration ||
+                CurrentAttempt.Stage != SessionAttemptStage.CreatingLobby)
+                return;
+
+            string address = lobbyId.ToString(CultureInfo.InvariantCulture);
+            SessionState.SetHosting(transport.LocalPeerId, address);
+            SessionState.SteamLobbyId = lobbyId;
+            SetAttempt(new SessionAttempt(CurrentAttempt.Id, SessionAttemptStage.Hosting, address));
             _eventBus.Publish(new SessionStartedEvent { IsHost = true, TransportType = "Steam" });
         }
 
-        public void Connect(string address)
+        internal void OnTransportEnded(INetworkTransport transport, DisconnectReason reason, bool stillHosting)
         {
-            var udp = _transportService.UdpTransport;
-            if (udp == null) return;
-            _plugin.SetActiveTransport(udp);
-            PrepareNewSession();
-            udp.Connect(address);
-            SessionState.SetConnecting(udp.LocalPeerId, address);
+            if (!ReferenceEquals(transport, _attemptTransport) ||
+                CurrentAttempt.Stage == SessionAttemptStage.ResolvingAddress ||
+                CurrentAttempt.Stage == SessionAttemptStage.Failed ||
+                CurrentAttempt.Stage == SessionAttemptStage.Cancelled) return;
+
+            SetStage(stillHosting ? SessionAttemptStage.Hosting :
+                reason == DisconnectReason.GracefulDisconnect ? SessionAttemptStage.Cancelled : SessionAttemptStage.Failed,
+                stillHosting || reason == DisconnectReason.GracefulDisconnect ? null : reason.ToString());
         }
 
-        public void ConnectSteam(string lobbyId)
+        public void Disconnect(DisconnectReason reason = DisconnectReason.GracefulDisconnect) =>
+            Disconnect(reason, respawnSpectator: true);
+
+        internal void Disconnect(DisconnectReason reason, bool respawnSpectator)
         {
-            var steam = _transportService.SteamTransport;
-            if (steam == null) return;
-            _plugin.SetActiveTransport(steam);
-            PrepareNewSession();
-            steam.Connect(lobbyId);
-            SessionState.SetConnecting(steam.LocalPeerId, lobbyId);
+            AbandonResolution();
+            if (reason == DisconnectReason.GracefulDisconnect) _plugin.CancelReconnect();
+            CloseCurrent(reason, respawnSpectator);
+            if (CurrentAttempt.Stage != SessionAttemptStage.Idle &&
+                CurrentAttempt.Stage != SessionAttemptStage.Failed &&
+                CurrentAttempt.Stage != SessionAttemptStage.Cancelled)
+            {
+                SetStage(reason == DisconnectReason.GracefulDisconnect ? SessionAttemptStage.Cancelled : SessionAttemptStage.Failed,
+                    reason == DisconnectReason.GracefulDisconnect ? null : reason.ToString());
+            }
         }
 
-        public void Disconnect(DisconnectReason reason = DisconnectReason.GracefulDisconnect)
+        internal void SwitchTransport(INetworkTransport transport)
         {
+            if (ReferenceEquals(transport, _transports.ActiveTransport)) return;
+            Disconnect(DisconnectReason.GracefulDisconnect, respawnSpectator: false);
+            SelectTransport(transport);
+        }
+
+        public void PrepareNewSession() => Disconnect(DisconnectReason.GracefulDisconnect, respawnSpectator: false);
+
+        private void SelectTransport(INetworkTransport transport)
+        {
+            _transports.SetActiveTransport(transport);
+            _plugin.SetTransportReference(transport);
+        }
+
+        private void CloseCurrent(DisconnectReason reason, bool respawnSpectator)
+        {
+            bool wasActive = SessionState.Status != SessionStatus.Disconnected;
+            if (wasActive) SessionState.SetDisconnected(reason);
             try
             {
-                var transport = _transportService.ActiveTransport;
-                if (transport != null)
-                {
-                    var method = transport.GetType().GetMethod("Disconnect", new[] { typeof(DisconnectReason) });
-                    if (method != null)
-                        method.Invoke(transport, new object[] { reason });
-                    else
-                        transport.Disconnect();
-                }
+                if (_transports.ActiveTransport is LiteNetLibTransport udp) udp.Disconnect(reason);
+                else _transports.ActiveTransport?.Disconnect();
             }
             catch (Exception ex)
             {
                 SilksongCoopPlugin.LogWarn($"[SessionService] Transport disconnect failed: {ex.Message}");
             }
-            SessionState.SetDisconnected(reason);
-            _eventBus.Publish(new SessionEndedEvent { Reason = reason });
+            if (wasActive) _plugin.CleanupClosedSession(reason, respawnSpectator);
         }
 
-        public void PrepareNewSession()
+        private void AbandonResolution()
         {
-            _plugin.CloneSpawner?.ResetAllClones();
-            _plugin.InventorySync?.ResetSessionState();
-            _plugin.EnemySync?.ResetSession();
-            _plugin.QuestStateSync?.ResetSession();
-            SessionState?.SetDisconnected(DisconnectReason.GracefulDisconnect);
+            if (_pendingUdp.HasValue)
+            {
+                // DNS cannot be cancelled by this runtime. Observe faults but never apply
+                // results from an attempt that has been superseded or cancelled.
+                _ = _pendingUdp.Value.Resolution.ContinueWith(t => { _ = t.Exception; },
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+                _pendingUdp = null;
+            }
+        }
+
+        private SessionAttempt Reject(string error) => new SessionAttempt(0, SessionAttemptStage.Failed, error: error);
+        private void SetStage(SessionAttemptStage stage, string? error = null) =>
+            SetAttempt(new SessionAttempt(CurrentAttempt.Id, stage, CurrentAttempt.Address, error));
+
+        private SessionAttempt SetAttempt(SessionAttempt attempt)
+        {
+            CurrentAttempt = attempt;
+            AttemptChanged?.Invoke(attempt);
+            return attempt;
         }
     }
 }

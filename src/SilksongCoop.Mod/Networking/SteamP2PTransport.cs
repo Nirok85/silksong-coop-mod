@@ -46,9 +46,9 @@ namespace SilksongCoop.Mod.Networking
         private long _connectionAttemptStartMs;
 
         // Async CreateLobby/JoinLobby callbacks may arrive after the user has switched
-        // transports. Only the callback belonging to the latest operation may mutate state.
+        // transports. The indexed call results drive each request. The generation also
+        // invalidates queued reliable sends from the previous session.
         private int _sessionGeneration;
-        private int _lobbyRequestGeneration = -1;
         private ulong _requestedLobbyId;
 
         private bool _creatingLobby;
@@ -60,6 +60,7 @@ namespace SilksongCoop.Mod.Networking
         private static long NowMs() => (long)(Clock.ElapsedTicks * 1000.0 / Stopwatch.Frequency);
         private const long SteamConnectionTimeoutMs = 15000;
         private readonly CallResult<LobbyCreated_t> _lobbyCreatedResult;
+        private readonly CallResult<LobbyEnter_t> _lobbyJoinResult;
         private readonly Callback<LobbyEnter_t> _lobbyEnteredCallback;
         private readonly Callback<P2PSessionRequest_t> _p2pSessionRequestCallback;
         private readonly Callback<GameLobbyJoinRequested_t> _gameLobbyJoinRequestedCallback;
@@ -298,6 +299,7 @@ namespace SilksongCoop.Mod.Networking
             LocalPeerId = new NetworkPeerId(localId, localName);
 
             _lobbyCreatedResult = CallResult<LobbyCreated_t>.Create(OnLobbyCreated);
+            _lobbyJoinResult = CallResult<LobbyEnter_t>.Create(OnLobbyJoinResult);
             _lobbyEnteredCallback = Callback<LobbyEnter_t>.Create(OnLobbyEntered);
             _p2pSessionRequestCallback = Callback<P2PSessionRequest_t>.Create(OnP2PSessionRequest);
             _gameLobbyJoinRequestedCallback = Callback<GameLobbyJoinRequested_t>.Create(OnGameLobbyJoinRequested);
@@ -307,6 +309,13 @@ namespace SilksongCoop.Mod.Networking
         #endregion // Construction
 
         #region Connection Management
+        internal event Action<int, ulong>? LobbyReady;
+        internal int SessionGeneration => _sessionGeneration;
+
+        internal static bool TryParseLobbyId(string? input, out ulong lobbyId) =>
+            ulong.TryParse(input, System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out lobbyId) &&
+            new CSteamID(lobbyId).IsLobby() && new CSteamID(lobbyId).IsValid();
 
         /// <summary>
         /// Starts hosting a Steam lobby for other players to join.
@@ -350,7 +359,7 @@ namespace SilksongCoop.Mod.Networking
             _requestedLobbyId = 0;
             ResetReliableQueues();
             _sessionGeneration++;
-            _lobbyRequestGeneration = -1;
+            _lobbyJoinResult.Cancel();
             var call = SteamMatchmaking.CreateLobby(ELobbyType.k_ELobbyTypeFriendsOnly, _maxPlayers);
             if (call == SteamAPICall_t.Invalid)
             {
@@ -375,15 +384,19 @@ namespace SilksongCoop.Mod.Networking
 
             // Parse BEFORE mutating transport/session state: an invalid lobby id must not
             // leave the previous session pointed at a half-switched Steam transport.
-            if (!ulong.TryParse(addressOrCode, out ulong lobbyIdVal))
+            if (!TryParseLobbyId(addressOrCode, out ulong lobbyIdVal))
             {
                 throw new ArgumentException("Steam transport requires a valid 64-bit Steam Lobby ID.", nameof(addressOrCode));
             }
 
-            CancelLobbyCreation();
-            IsHost = false;
-            SilksongCoopPlugin.Instance?.SetActiveTransport(this);
+            ConnectLobby(lobbyIdVal);
+        }
 
+        internal void ConnectLobby(ulong lobbyIdVal)
+        {
+            CancelLobbyCreation();
+            _lobbyJoinResult.Cancel();
+            IsHost = false;
             // Drop the previous lobby/P2P session before joining a new one.
             ClearAdditionalPeers(DisconnectReason.GracefulDisconnect, notify: false);
             _additionalRejectedPeers.Clear();
@@ -405,8 +418,11 @@ namespace SilksongCoop.Mod.Networking
             _connectionAttemptStartMs = NowMs();
             _requestedLobbyId = lobbyIdVal;
             ResetReliableQueues();
-            _lobbyRequestGeneration = ++_sessionGeneration;
-            SteamMatchmaking.JoinLobby(new CSteamID(lobbyIdVal));
+            _sessionGeneration++;
+            var call = SteamMatchmaking.JoinLobby(new CSteamID(lobbyIdVal));
+            if (call == SteamAPICall_t.Invalid)
+                throw new InvalidOperationException("Steam did not start the lobby join.");
+            _lobbyJoinResult.Set(call);
         }
 
         /// <summary>
@@ -427,7 +443,7 @@ namespace SilksongCoop.Mod.Networking
         {
             ResetReliableQueues();
             _sessionGeneration++;
-            _lobbyRequestGeneration = -1;
+            _lobbyJoinResult.Cancel();
             _requestedLobbyId = 0;
             CancelLobbyCreation();
             _protocolRejectedPeer = CSteamID.Nil;
@@ -798,10 +814,7 @@ namespace SilksongCoop.Mod.Networking
                     // Invalidate the in-flight lobby operation. Without this, a late
                     // LobbyEnter callback after the timeout was still accepted and could
                     // connect the player to a lobby the session had already abandoned.
-                    if (_lobbyRequestGeneration == _sessionGeneration)
-                    {
-                        _lobbyRequestGeneration = -1;
-                    }
+                    _lobbyJoinResult.Cancel();
                     _requestedLobbyId = 0;
 
                     // NotifyPeerDisconnected() suppresses the event when no peer was ever

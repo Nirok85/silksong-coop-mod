@@ -1,7 +1,5 @@
-using System;
 using SilksongCoop.Core.Networking;
 using SilksongCoop.Mod.Networking;
-using UnityEngine;
 
 namespace SilksongCoop.Mod.Services
 {
@@ -21,17 +19,6 @@ namespace SilksongCoop.Mod.Services
         public void SetActiveTransport(INetworkTransport transport)
         {
             if (transport == null) return;
-            if (ReferenceEquals(ActiveTransport, transport)) return;
-
-            if (ActiveTransport != null)
-            {
-                try { ActiveTransport.Disconnect(); }
-                catch (Exception ex)
-                {
-                    SilksongCoopPlugin.LogWarn($"[TransportService] Previous transport disconnect failed: {ex.Message}");
-                }
-            }
-
             ActiveTransport = transport;
         }
     }
