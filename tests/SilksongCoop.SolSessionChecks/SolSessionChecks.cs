@@ -14,7 +14,8 @@ DnsFailureAndCancellationPreserveLiveState();
 FailedBindEndsExactlyOnce();
 LobbyAndPeerReadinessAreDifferent();
 RoomCodeSurvivesRealUdpReconnect();
-Console.WriteLine("SolSessionChecks: 6/6 passed.");
+DirectHostAcceptsResolvedIpv4();
+Console.WriteLine("SolSessionChecks: 7/7 passed.");
 
 static void IncompatibleGameCannotStartSession()
 {
@@ -134,10 +135,27 @@ static void RoomCodeSurvivesRealUdpReconnect()
     PumpUntil(() => guest.Udp.IsConnected && host.Udp.IsConnected, host.Udp, guest.Udp);
 }
 
+static void DirectHostAcceptsResolvedIpv4()
+{
+    using var host = new Fixture();
+    using var guest = new Fixture();
+    int port;
+    using (var reservation = ReservePort()) port = ((IPEndPoint)reservation.LocalEndPoint!).Port;
+    var hosted = host.Service.HostUdp(port);
+    Require(hosted.Stage == SessionAttemptStage.Hosting && !host.Udp.RequireRoomCode, "Direct host required a room code");
+
+    guest.Service.JoinUdp($"localhost:{port}");
+    PumpUntil(() =>
+    {
+        guest.Service.Update();
+        return guest.Udp.IsConnected && host.Udp.IsConnected;
+    }, host.Udp, guest.Udp);
+}
+
 static Socket ReservePort()
 {
     var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-    socket.ExclusiveAddressUse = true;
+    if (OperatingSystem.IsWindows()) socket.ExclusiveAddressUse = true;
     socket.Bind(new IPEndPoint(IPAddress.Any, 0));
     return socket;
 }

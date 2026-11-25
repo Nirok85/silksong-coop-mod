@@ -81,6 +81,11 @@ jobs:
           dotnet run --project tests/SilksongCoop.WalletPumpChecks/SilksongCoop.WalletPumpChecks.csproj
           -c Release --no-restore -p:TreatWarningsAsErrors=true
 
+      - name: Run production session lifecycle checks
+        run: >-
+          dotnet run --project tests/SilksongCoop.SolSessionChecks/SilksongCoop.SolSessionChecks.csproj
+          -c Release --no-build
+
       - name: Run reliability soak smoke
         run: >-
           dotnet run --project tools/SilksongCoop.Soak -c Release --no-restore --

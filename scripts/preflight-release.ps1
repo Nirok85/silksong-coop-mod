@@ -148,7 +148,12 @@ else {
 
     Write-Host '==> Production source runtime checks' -ForegroundColor Cyan
     $runtimeChecksSucceeded = $true
-    foreach ($checkProject in @('SilksongCoop.RuntimeChecks', 'SilksongCoop.ModSourceChecks', 'SilksongCoop.WalletPumpChecks')) {
+    foreach ($checkProject in @(
+        'SilksongCoop.RuntimeChecks',
+        'SilksongCoop.ModSourceChecks',
+        'SilksongCoop.WalletPumpChecks',
+        'SilksongCoop.SolSessionChecks'
+    )) {
         $runtimeCheckArgs = @(
             'run',
             '--project', (Join-Path $root "tests/$checkProject/$checkProject.csproj"),
