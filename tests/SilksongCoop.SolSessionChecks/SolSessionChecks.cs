@@ -9,11 +9,27 @@ using SilksongCoop.Mod.Networking;
 using SilksongCoop.Mod.Services;
 
 InvalidTargetsPreserveLiveState();
+IncompatibleGameCannotStartSession();
 DnsFailureAndCancellationPreserveLiveState();
 FailedBindEndsExactlyOnce();
 LobbyAndPeerReadinessAreDifferent();
 RoomCodeSurvivesRealUdpReconnect();
-Console.WriteLine("SolSessionChecks: 5/5 passed.");
+Console.WriteLine("SolSessionChecks: 6/6 passed.");
+
+static void IncompatibleGameCannotStartSession()
+{
+    using var fixture = new Fixture(_ => throw new InvalidOperationException("Started DNS on incompatible game"));
+    fixture.Plugin.SessionBindingError = "Incompatible game bindings: Shared wallet";
+    var requests = new[]
+    {
+        fixture.Service.HostUdp(7777), fixture.Service.HostSteam(),
+        fixture.Service.JoinUdp("127.0.0.1"), fixture.Service.JoinSteam("42")
+    };
+    Require(requests.All(attempt => attempt.Stage == SessionAttemptStage.Failed &&
+        attempt.Error == fixture.Plugin.SessionBindingError), "Incompatible bindings did not block each command");
+    Require(fixture.Udp.BoundPort == 0 && fixture.Steam.Opens == 0 && fixture.Plugin.ReconnectCancellations == 0,
+        "Incompatible bindings altered a transport");
+}
 
 static void InvalidTargetsPreserveLiveState()
 {

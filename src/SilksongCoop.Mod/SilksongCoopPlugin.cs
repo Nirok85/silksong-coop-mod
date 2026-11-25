@@ -339,35 +339,14 @@ namespace SilksongCoop.Mod
                     _sessionService?.OnSteamLobbyCreated(SteamTransport, generation, lobbyId);
             }
 
-            // Initialize Harmony. Patch one class at a time: PatchAll() aborts on the first
-            // signature mismatch, which used to leave every hook after the failing class
-            // unpatched while the mod still looked initialized.
             try
             {
-                _harmony = new Harmony(PluginGuid);
-                int applied = 0;
-                int failed = 0;
-                foreach (var patchType in typeof(SilksongCoopPlugin).Assembly.GetTypes())
-                {
-                    if (patchType.GetCustomAttributes(typeof(HarmonyPatch), inherit: true).Length == 0)
-                        continue;
-
-                    try
-                    {
-                        _harmony.PatchAll(patchType);
-                        applied++;
-                    }
-                    catch (Exception ex)
-                    {
-                        failed++;
-                        Logger.LogError($"[Coop] Failed to apply Harmony patches for {patchType.FullName}: {ex.Message}");
-                    }
-                }
-                Logger.LogInfo($"Harmony hooks applied: {applied} class(es), {failed} failed.");
+                InstallGameBindings();
             }
             catch (Exception ex)
             {
-                Logger.LogError($"Error applying Harmony patches: {ex.Message}");
+                SessionBindingError = $"Game binding initialization failed: {ex.Message}";
+                Logger.LogError($"[Coop] {SessionBindingError}");
             }
 
             // Create Clone Spawner
@@ -385,7 +364,7 @@ namespace SilksongCoop.Mod
             // Create orchestrator services that own the network hot-path and sync callbacks.
             // They subscribe to EventBus events raised by SessionService/TransportService.
             // Created after EnemySync/CloneSpawner so the managers receive live instances.
-            if (Container != null)
+            if (Container != null && SessionBindingError == null)
             {
                 try
                 {
@@ -618,7 +597,11 @@ namespace SilksongCoop.Mod
         /// before starting a new host/join attempt. Reused when switching transports or
         /// reconnecting on the same transport.
         /// </summary>
-        public void PrepareForNewSession() => _sessionService?.PrepareNewSession();
+        public void PrepareForNewSession()
+        {
+            if (SessionBindingError is string error) throw new InvalidOperationException(error);
+            _sessionService?.PrepareNewSession();
+        }
 
         private void ResetSessionPeers()
         {
@@ -732,7 +715,7 @@ namespace SilksongCoop.Mod
         {
             try
             {
-                if (ActiveTransport == null || SessionState?.IsConnected != true || !CanSendSceneTransform) return;
+                if (!ActionCuesAvailable || ActiveTransport == null || SessionState?.IsConnected != true || !CanSendSceneTransform) return;
                 var hero = HeroController.instance;
                 Vector2 pos = (hero != null) ? (Vector2)hero.transform.position : Vector2.zero;
                 Vector2 dir = (hero != null && hero.cState.facingRight) ? Vector2.right : Vector2.left;

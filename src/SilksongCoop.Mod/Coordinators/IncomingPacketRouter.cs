@@ -227,6 +227,7 @@ namespace SilksongCoop.Mod.Coordinators
                         break;
 
                     case PacketType.ActionTrigger:
+                        if (SilksongCoopPlugin.Instance?.ActionCuesAvailable == false) break;
                         var action = ActionTriggerPacket.Deserialize(ref reader);
                         if (reader.Remaining != 0 || !PacketValidator.ValidateActionTrigger(action)) { _diagnosticsProvider()?.RecordRejected(); return; }
                         var cloneSpawner = _cloneSpawnerProvider();

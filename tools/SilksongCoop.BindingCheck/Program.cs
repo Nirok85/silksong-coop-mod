@@ -1,5 +1,7 @@
+using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
+using SilksongCoop.Mod.Hooks;
 
 if (args.Length != 1 || string.IsNullOrWhiteSpace(args[0]))
 {
@@ -20,62 +22,43 @@ if (!File.Exists(assemblyPath) || !Path.GetFileName(assemblyPath).Equals("Assemb
 using var stream = File.OpenRead(assemblyPath);
 using var pe = new PEReader(stream);
 var metadata = pe.GetMetadataReader();
+var types = new GameSignatureNames();
+var definitions = metadata.TypeDefinitions
+    .ToDictionary(handle => types.GetTypeFromDefinition(metadata, handle, 0), metadata.GetTypeDefinition);
+var failures = new List<(string Feature, string Target)>();
 
-var methods = new (string Type, string Name, int Parameters)[]
+foreach (var binding in GameBindingContract.Methods)
 {
-    ("CurrencyManager", "ChangeCurrency", 3),
-    ("CurrencyManager", "ProcessCurrency", 3),
-    ("CurrencyManager", "LateUpdate", 0),
-    ("GameManager", "BeginSceneTransition", 1),
-    ("GameManager", "ReturnToMainMenu", -1),
-    ("GameManager", "PlayerDead", 1),
-    ("GameManager", "ReadyForRespawn", 1),
-    ("PlayerData", "SetBenchRespawn", 4),
-    ("HealthManager", "Hit", 1),
-    ("HealthManager", "Die", 8)
-};
-
-int missing = 0;
-foreach (var (type, name, parameters) in methods)
-{
-    var definition = metadata.TypeDefinitions
-        .Select(metadata.GetTypeDefinition)
-        .FirstOrDefault(t => metadata.GetString(t.Name) == type);
-    if (!definition.Name.IsNil && definition.GetMethods()
-        .Select(metadata.GetMethodDefinition)
-        .Any(m => metadata.GetString(m.Name) == name &&
-                  (parameters < 0 || m.GetParameters().Count(p => metadata.GetParameter(p).SequenceNumber != 0) == parameters)))
-    {
-        continue;
-    }
-
-    Console.Error.WriteLine($"Missing game method: {type}.{name} ({parameters} arguments)");
-    missing++;
+    if (!definitions.TryGetValue(GameBindingContract.DeclaringDefinition(binding.Type), out var type) ||
+        !type.GetMethods().Select(metadata.GetMethodDefinition).Any(method => Matches(method, binding)))
+        failures.Add((binding.Feature, binding.Target));
 }
 
-var currency = metadata.TypeDefinitions.Select(metadata.GetTypeDefinition)
-    .FirstOrDefault(t => metadata.GetString(t.Name) == "CurrencyManager");
-if (currency.Name.IsNil || !currency.GetFields().Select(metadata.GetFieldDefinition)
-    .Any(f => metadata.GetString(f.Name) == "updateQueued"))
+foreach (var binding in GameBindingContract.Fields)
 {
-    Console.Error.WriteLine("Missing game field: CurrencyManager.updateQueued");
-    missing++;
+    if (!definitions.TryGetValue(binding.Type, out var type) ||
+        !type.GetFields().Select(metadata.GetFieldDefinition).Any(field =>
+            metadata.GetString(field.Name) == binding.Name &&
+            ((field.Attributes & FieldAttributes.Static) != 0) == binding.Static &&
+            (!binding.Persistent || ((int)field.Attributes & 0x80) == 0) &&
+            field.DecodeSignature(types, null) == binding.FieldType))
+        failures.Add((binding.Feature, $"{binding.Type}.{binding.Name} ({binding.FieldType})"));
 }
 
-var playerData = metadata.TypeDefinitions.Select(metadata.GetTypeDefinition)
-    .FirstOrDefault(t => metadata.GetString(t.Name) == "PlayerData");
-foreach (var name in new[] { "silkMax", "silkSpoolParts", "heartPieces", "maxHealthBase" })
+foreach (var feature in failures.GroupBy(failure => failure.Feature))
 {
-    var field = playerData.Name.IsNil ? default : playerData.GetFields().Select(metadata.GetFieldDefinition)
-        .FirstOrDefault(f => metadata.GetString(f.Name) == name);
-    var signature = field.Name.IsNil ? Array.Empty<byte>() : metadata.GetBlobBytes(field.Signature);
-    // Field signature 0x06, Int32 element 0x08. Flag 0x80 is NonSerialized.
-    if (signature.Length != 2 || signature[0] != 0x06 || signature[1] != 0x08 || ((int)field.Attributes & 0x80) != 0)
-    {
-        Console.Error.WriteLine($"Missing or incompatible persistent Int32 field: PlayerData.{name}");
-        missing++;
-    }
+    string severity = GameBindingContract.Required(feature.Key) ? "Missing or incompatible" : "Optional unavailable";
+    Console.Error.WriteLine($"{severity} [{feature.Key}]: {string.Join(", ", feature.Select(failure => failure.Target))}");
 }
 
-if (missing == 0) Console.WriteLine($"Verified {methods.Length} game methods, the currency queue field and four persistent progression fields.");
-return missing == 0 ? 0 : 1;
+if (failures.Any(failure => GameBindingContract.Required(failure.Feature))) return 1;
+Console.WriteLine($"Verified {GameBindingContract.Methods.Length - failures.Count} game method bindings and {GameBindingContract.Fields.Length} fields.");
+return 0;
+
+bool Matches(MethodDefinition method, GameMethodBinding binding)
+{
+    if (metadata.GetString(method.Name) != binding.Name) return false;
+    var signature = method.DecodeSignature(types, null);
+    return signature.GenericParameterCount == 0 && signature.Header.IsInstance == binding.Instance &&
+        $"{signature.ReturnType}({string.Join(",", signature.ParameterTypes)})" == binding.Signature;
+}

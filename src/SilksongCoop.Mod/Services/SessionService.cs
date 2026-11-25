@@ -132,6 +132,7 @@ namespace SilksongCoop.Mod.Services
         {
             var udp = _transports.UdpTransport;
             if (udp == null) return Reject("UDP transport not available.");
+            if (_plugin.SessionBindingError is string bindingError) return Reject(bindingError);
             if (!TryParseUdpTarget(input, out var parsed, out var error)) return Reject(error!);
             var target = parsed!;
             if (IsJoining(udp, target.ConnectionAddress)) return CurrentAttempt;
@@ -198,6 +199,7 @@ namespace SilksongCoop.Mod.Services
         private SessionAttempt Start(INetworkTransport transport, string? address, SessionAttemptStage stage,
             Action open, bool reconnecting = false, long id = 0)
         {
+            if (_plugin.SessionBindingError is string bindingError) return Reject(bindingError);
             AbandonResolution();
             if (!reconnecting) _plugin.CancelReconnect();
             CloseCurrent(DisconnectReason.GracefulDisconnect, respawnSpectator: false);

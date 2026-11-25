@@ -37,7 +37,8 @@ namespace SilksongCoop.Mod.Services
             AccessTools.Field(typeof(CurrencyManager), "updateQueued");
         private static readonly Action<int, CurrencyType, bool> ProcessCurrency =
             AccessTools.MethodDelegate<Action<int, CurrencyType, bool>>(
-                AccessTools.Method(typeof(CurrencyManager), "ProcessCurrency"));
+                AccessTools.Method(typeof(CurrencyManager), "ProcessCurrency",
+                    new[] { typeof(int), typeof(CurrencyType), typeof(bool) }));
 
         /// <summary>
         /// Optional diagnostics sink, wired up after the Menu UI is created.
