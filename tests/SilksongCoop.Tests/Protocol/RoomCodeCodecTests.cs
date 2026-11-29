@@ -8,6 +8,8 @@ namespace SilksongCoop.Tests
     public class RoomCodeCodecTests
     {
         [Theory]
+        [InlineData("127.0.0.1", 0)]
+        [InlineData("127.0.0.1", 1)]
         [InlineData("127.0.0.1", 7777)]
         [InlineData("192.168.1.100", 7777)]
         [InlineData("10.0.0.1", 27015)]
@@ -27,6 +29,32 @@ namespace SilksongCoop.Tests
             Assert.True(success, $"Failed to decode room code: {code}");
             Assert.Equal(originalIp, decodedIp);
             Assert.Equal(port, decodedPort);
+
+            string secretCode = RoomCodeCodec.EncodeWithSecret(originalIp, port);
+            Assert.True(RoomCodeCodec.TryDecode(secretCode, out IPAddress secretIp, out int secretPort),
+                $"Failed to decode secret room code: {secretCode}");
+            Assert.Equal(originalIp, secretIp);
+            Assert.Equal(port, secretPort);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void UdpJoinTarget_RejectsRoomCodeWithPortZeroWithoutThrowing(bool withSecret)
+        {
+            string canonical = withSecret
+                ? RoomCodeCodec.EncodeWithSecret(IPAddress.Loopback, 0)
+                : RoomCodeCodec.Encode(IPAddress.Loopback, 0);
+            string unprefixed = canonical.Substring("SK-".Length);
+
+            foreach (string code in new[] { canonical, unprefixed, unprefixed.Replace("-", "") })
+            {
+                bool parsed = UdpJoinTarget.TryParse(code, 7777, out UdpJoinTarget? target, out string? error);
+
+                Assert.False(parsed);
+                Assert.Null(target);
+                Assert.False(string.IsNullOrWhiteSpace(error));
+            }
         }
 
         [Fact]

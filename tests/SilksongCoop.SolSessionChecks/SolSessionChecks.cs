@@ -34,10 +34,20 @@ static void IncompatibleGameCannotStartSession()
 
 static void InvalidTargetsPreserveLiveState()
 {
+    string zeroPortCode = RoomCodeCodec.EncodeWithSecret(IPAddress.Loopback, 0);
     foreach (var status in new[] { SessionStatus.Disconnected, SessionStatus.Hosting, SessionStatus.Connecting, SessionStatus.Connected })
     {
         using var fixture = new Fixture();
         fixture.PlaceIn(status);
+        string? previousRoomCode = fixture.State.CurrentRoomCode;
+        var hostZeroBare = fixture.Service.HostUdp(0);
+        var hostZeroInvite = fixture.Service.HostUdp(0, IPAddress.Loopback, requireRoomCode: true);
+        Require(hostZeroBare.Stage == SessionAttemptStage.Failed && hostZeroBare.Address == null &&
+            hostZeroInvite.Stage == SessionAttemptStage.Failed && hostZeroInvite.Address == null &&
+            fixture.Udp.BoundPort == 0 && fixture.State.CurrentRoomCode == previousRoomCode,
+            "HostUdp(0) did not reject before creating an invite");
+        Require(fixture.Service.JoinUdp(zeroPortCode).Stage == SessionAttemptStage.Failed,
+            "JoinUdp accepted a canonical room code with port 0");
         Require(fixture.Service.JoinUdp("127.0.0.1:65536").Stage == SessionAttemptStage.Failed, "UDP accepted invalid port");
         Require(fixture.Service.JoinSteam("not-a-lobby").Stage == SessionAttemptStage.Failed, "Steam accepted invalid ID");
         Require(fixture.State.Status == status && fixture.Plugin.CleanupCalls == 0 &&

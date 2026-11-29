@@ -40,9 +40,11 @@ namespace SilksongCoop.Core.Networking
                 return false;
             }
 
-            if (RoomCodeCodec.TryCanonicalize(input, out string code) &&
-                RoomCodeCodec.TryDecode(code, out var codeIp, out int codePort) && codePort > 0)
+            if (RoomCodeCodec.TryCanonicalize(input, out string code))
             {
+                if (!RoomCodeCodec.TryDecode(code, out var codeIp, out int codePort) || codePort == 0)
+                    return false;
+
                 target = new UdpJoinTarget(codeIp.ToString(), codeIp, codePort, code);
                 error = null;
                 return true;

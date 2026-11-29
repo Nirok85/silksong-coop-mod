@@ -1,6 +1,14 @@
 # Changelog
 
-## [4.0.3] - 2026-11-29 (beta.1)
+## [4.0.3] - 2026-11-30 (beta.2)
+
+### Beta 2
+
+- Reject UDP room codes with port zero in every recognized form, including codes pasted without a prefix or hyphens.
+- Reject negative packet rate-limit capacity and keep authentication challenges private by returning independent copies.
+- Clarify UDP troubleshooting and use the host's configured port when checking firewall or forwarding rules.
+
+### Beta 1
 
 - [Protocol v14](docs/protocol-v14.md) adds an ordered World catch-up marker after the initial quest and world replay. Update all peers together.
 - Replay guest quest flags and bench checkpoints for late joiners. Wait for the tool and crest manager before completing the initial inventory.

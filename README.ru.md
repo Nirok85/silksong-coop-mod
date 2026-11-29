@@ -3,7 +3,7 @@
 ![Версия](https://img.shields.io/badge/Version-4.0.1-success)
 [![CI](https://github.com/Nirok85/silksong-coop-mod/actions/workflows/ci.yml/badge.svg)](https://github.com/Nirok85/silksong-coop-mod/actions/workflows/ci.yml)
 
-[English version](README.md) · [Скачать стабильную v4.0.1](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.1) · [Попробовать v4.0.3-beta.1](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.3-beta.1)
+[English version](README.md) · [Скачать стабильную v4.0.1](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.1) · [Попробовать v4.0.3-beta.2](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.3-beta.2)
 
 Исследуйте Фарлум вдвоём в кооперативном моде для Steam-версии Silksong на ПК. Сражайтесь вместе и делитесь валютой, улучшениями и разблокированными предметами. Текущее здоровье, шёлк и экипировка у каждого игрока свои.
 
@@ -58,7 +58,7 @@ Silksong Co-op работает по прямой одноранговой мо�
 
 - **Меню по F10 не открывается:** Проверьте запуск мода и записи ошибок в `BepInEx/LogOutput.log`.
 - **Приглашение в Steam не срабатывает:** Убедитесь, что игра запущена через Steam и оверлей Steam активен.
-- **Не удаётся подключиться по UDP:** Проверьте правильность кода комнаты, доступность порта `7777/UDP` в брандмауэре хоста, а также проброс портов на роутере или состояние VPN.
+- **Не удаётся подключиться по UDP.** Проверьте код комнаты и убедитесь, что брандмауэр и правило проброса на роутере используют настроенный UDP-порт хоста. Если играете через VPN, проверьте подключение обоих игроков.
 - **Удаление мода:** Закройте игру и удалите папку `BepInEx/plugins/SilksongCoop/`.
 
 ## Ссылки проекта

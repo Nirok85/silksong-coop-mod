@@ -1,3 +1,5 @@
+using System;
+using System.Diagnostics;
 using System.Net;
 using System.Reflection;
 using SilksongCoop.Core.Networking;
@@ -71,6 +73,61 @@ namespace SilksongCoop.Tests
 
             Assert.Equal(0, limiter.BucketCount);
             Assert.True(limiter.TryConsume(peer));
+        }
+
+        [Fact]
+        public void RateLimiter_RejectsNegativeCapacity()
+        {
+            Assert.Throws<ArgumentOutOfRangeException>("maxTokens", () => new RateLimiter(maxTokens: -1));
+        }
+
+        [Fact]
+        public void RateLimiter_ZeroCapacityStaysEmptyAfterRefill()
+        {
+            long timestamp = 0;
+            var limiter = new RateLimiter(0, 100, () => timestamp);
+            var peer = new NetworkPeerId(42);
+
+            Assert.False(limiter.TryConsume(peer));
+            timestamp += Stopwatch.Frequency;
+            Assert.False(limiter.TryConsume(peer));
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ConnectionAuthenticator_ReturnsIndependentNonceCopies(bool mutateGeneratedNonce)
+        {
+            const string roomCode = "test-room";
+            var authenticator = new ConnectionAuthenticator();
+            var generated = authenticator.GenerateNonce();
+            var expectedBytes = (byte[])generated.Clone();
+            var signature = authenticator.ComputeSignature(expectedBytes, roomCode);
+            Assert.True(authenticator.TryGetPendingNonce(out var pending));
+            Assert.NotNull(pending);
+            Assert.Equal(expectedBytes, pending);
+
+            var callerCopy = mutateGeneratedNonce ? generated : pending!;
+            callerCopy[0] ^= byte.MaxValue;
+
+            Assert.True(authenticator.TryGetPendingNonce(out var reread));
+            Assert.Equal(expectedBytes, reread);
+            Assert.True(authenticator.ValidateSignature(signature, roomCode));
+        }
+
+        [Fact]
+        public void ConnectionAuthenticator_ResetClearsPendingNonce()
+        {
+            const string roomCode = "test-room";
+            var authenticator = new ConnectionAuthenticator();
+            var generated = authenticator.GenerateNonce();
+            var signature = authenticator.ComputeSignature(generated, roomCode);
+
+            authenticator.Reset();
+
+            Assert.False(authenticator.TryGetPendingNonce(out var pendingAfterReset));
+            Assert.Null(pendingAfterReset);
+            Assert.False(authenticator.ValidateSignature(signature, roomCode));
         }
     }
 }

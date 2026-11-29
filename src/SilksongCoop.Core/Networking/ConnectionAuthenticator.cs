@@ -30,7 +30,7 @@ namespace SilksongCoop.Core.Networking
             rng.GetBytes(nonce);
             _pendingNonce = nonce;
             _nonceTimestamp = NowMs();
-            return nonce;
+            return (byte[])nonce.Clone();
         }
 
         /// <summary>
@@ -128,10 +128,11 @@ namespace SilksongCoop.Core.Networking
         /// </summary>
         public bool TryGetPendingNonce(out byte[]? nonce)
         {
-            if (_pendingNonce != null &&
+            byte[]? pendingNonce = _pendingNonce;
+            if (pendingNonce != null &&
                 NowMs() - _nonceTimestamp <= NonceExpiryMs)
             {
-                nonce = _pendingNonce;
+                nonce = (byte[])pendingNonce.Clone();
                 return true;
             }
 

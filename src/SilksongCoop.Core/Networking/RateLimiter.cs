@@ -25,13 +25,17 @@ namespace SilksongCoop.Core.Networking
         /// <summary>
         /// Creates a rate limiter with specified capacity and refill rate.
         /// </summary>
-        /// <param name="maxTokens">Maximum tokens per peer (bucket capacity)</param>
+        /// <param name="maxTokens">Maximum tokens per peer. Zero blocks every request.</param>
         /// <param name="refillRatePerSecond">Tokens added per second</param>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxTokens"/> is negative.</exception>
         public RateLimiter(int maxTokens = 1000, int refillRatePerSecond = 100)
             : this(maxTokens, refillRatePerSecond, static () => Clock.ElapsedTicks) { }
 
         internal RateLimiter(int maxTokens, int refillRatePerSecond, Func<long> getTimestamp)
         {
+            if (maxTokens < 0)
+                throw new ArgumentOutOfRangeException(nameof(maxTokens));
+
             _maxTokens = maxTokens;
             _refillRate = Math.Max(0, refillRatePerSecond);
             _createBucket = _ => new TokenBucket(_maxTokens, _refillRate, getTimestamp);

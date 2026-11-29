@@ -3,7 +3,7 @@
 ![Version](https://img.shields.io/badge/Version-4.0.1-success)
 [![CI](https://github.com/Nirok85/silksong-coop-mod/actions/workflows/ci.yml/badge.svg)](https://github.com/Nirok85/silksong-coop-mod/actions/workflows/ci.yml)
 
-[Русская версия](README.ru.md) · [Download stable v4.0.1](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.1) · [Try v4.0.3-beta.1](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.3-beta.1)
+[Русская версия](README.ru.md) · [Download stable v4.0.1](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.1) · [Try v4.0.3-beta.2](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.3-beta.2)
 
 Explore Pharloom together in a two-player co-op mod for the Steam PC version of Silksong. Fight enemies together and share currency, upgrades, and inventory unlocks. Each player manages their own health, silk, and equipped gear.
 
@@ -58,7 +58,7 @@ Silksong Co-op uses a direct peer-to-peer architecture without dedicated servers
 
 - **F10 menu does not appear:** Check `BepInEx/LogOutput.log` for plugin startup messages and errors.
 - **Steam invite fails:** Ensure the game was launched through Steam and the Steam Overlay is enabled.
-- **UDP connection fails:** Check the room code, verify the host firewall permits `7777/UDP`, and check router port forwarding or VPN connection.
+- **UDP connection fails.** Check the room code and verify that the firewall and any router forwarding rule use the host's configured UDP port. If you use a VPN, verify that both players are connected.
 - **Uninstall:** Close the game and delete the `BepInEx/plugins/SilksongCoop/` directory.
 
 ## Project Links
