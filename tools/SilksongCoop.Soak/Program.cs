@@ -13,16 +13,17 @@ if (args.Length is not (4 or 5) ||
 }
 
 string output = Path.GetFullPath(args[2]);
-Directory.CreateDirectory(Path.GetDirectoryName(output)!);
 var started = DateTimeOffset.UtcNow;
 var total = Stopwatch.StartNew();
 var phases = new List<Phase>();
 string? error = null;
 int scenarioSeed = baseSeed;
 string status = "RUNNING";
+int exitCode = 0;
 
 try
 {
+    Directory.CreateDirectory(Path.GetDirectoryName(output)!);
     foreach (string profile in args.Length == 5 ? new[] { args[4] } : new[] { "udp", "two", "group" })
     {
         var phase = new Phase(profile);
@@ -77,22 +78,37 @@ try
         throw new InvalidOperationException("An impairment profile did not exercise the expected loss and retry paths.");
 
     status = args.Length == 4 && seconds >= 2700 ? "PASS" : "SMOKE_PASS";
-    return 0;
+    exitCode = 0;
 }
 catch (Exception ex)
 {
     error = ex.ToString();
     status = "FAIL";
     Console.Error.WriteLine(error);
-    return 1;
+    exitCode = 1;
 }
 finally
 {
-    Save();
+    try
+    {
+        Save();
+    }
+    catch (Exception saveEx)
+    {
+        Console.Error.WriteLine($"Failed to save soak report '{output}': {saveEx}");
+        if (error != null)
+        {
+            Console.Error.WriteLine($"Original soak failure preserved: {error}");
+        }
+        exitCode = 1;
+    }
 }
+
+return exitCode;
 
 void Save()
 {
+    string lastProfile = phases.Count > 0 ? phases[^1].Profile : "none";
     var report = new
     {
         Candidate = args[3], BaseSeed = baseSeed, RequestedSeconds = seconds,
@@ -100,7 +116,7 @@ void Save()
         Status = status, Phases = phases, FirstFailure = error,
         FailureSeed = error == null ? (int?)null : scenarioSeed,
         Replay = error == null ? null : FormattableString.Invariant(
-            $"dotnet run --project tools/SilksongCoop.Soak -c Release -- {scenarioSeed} 3 replay.json {args[3]} {phases[^1].Profile}")
+            $"dotnet run --project tools/SilksongCoop.Soak -c Release -- {scenarioSeed} 3 replay.json {args[3]} {lastProfile}")
     };
     string next = output + ".tmp";
     File.WriteAllText(next, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));

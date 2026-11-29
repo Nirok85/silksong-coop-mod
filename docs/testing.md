@@ -17,15 +17,24 @@ Production adapter checks compile production code against small shims:
 
 - `tests/SilksongCoop.RuntimeChecks` compiles the production revive prober and pickup adapter. It checks body bounds, bounded queries, support surfaces, drop identity, scene handles and ambiguity.
 - `tests/SilksongCoop.ModSourceChecks` compiles production `InventoryHooks.cs` and `RemoteApplyScope.cs` and checks the save-bool whitelist, hook guards and category forwarding.
-- `tests/SilksongCoop.WalletPumpChecks` compiles the production `PeerHandshakeCoordinator` and `PacketSender`. Its boundary shims exercise marker retry, interrupted and duplicate snapshots, local stages, and per-peer isolation on timeout.
+- `tests/SilksongCoop.WalletPumpChecks` compiles the production handshake, packet routing, inventory application and selected sync managers. It checks ordered retries, readiness, receipt recovery, reconnect snapshots and peer isolation.
+- `tests/SilksongCoop.SolSessionChecks` compiles the production session lifecycle against shims. It also runs a UDP loopback reconnect check through the production transport.
 
-Both solution files include the three console checks. CI builds the headless
-filter, then runs each console check explicitly. Full release preflight takes
+Both the full solution and the headless filter include all four console checks.
+CI builds the headless filter and runs each console check explicitly.
+After the Release build, run a console check by its project directory.
+
+```bash
+dotnet run --project tests/SilksongCoop.SolSessionChecks -c Release --no-build
+```
+
+Full release preflight takes
 `-ManagedDir` and checks the actual game bindings. An invalid configured path
 fails the release build. For release metadata without game DLLs, use
-`./scripts/preflight-release.ps1 -MetadataOnly`.
+`pwsh ./scripts/preflight-release.ps1 -MetadataOnly`. Add `-AllowDirty` for a
+working-tree candidate.
 
-The `Remediation/E2ETiers` simulation helpers are model tests, not actual Unity end-to-end tests. Production Core regressions cover wallet snapshot capture/serialization/assembly/application, counter replay, lifecycle handshakes and deferred damage. Real Unity physics, pickup FSM interleaving and two-instance gameplay still require in-game verification.
+The `Remediation/E2ETiers` helpers exercise models. Production Core regressions cover wallet snapshot capture, serialization, assembly and application, counter replay, lifecycle handshakes and deferred damage. Use game clients to verify Unity physics, pickup FSM interleaving and two-instance gameplay.
 
 ## Test harnesses
 
@@ -61,17 +70,37 @@ Protocol serialization/validation, session state, vitals/currency, death lifecyc
 enemy/pickup sync, interpolation, room codes, safe ground, adversarial/stress,
 property-based invariants, integration/E2E over UDP loopback.
 
-See the [stability candidate report](stability-plan-verification-2026-11-23.md) for the baseline, exact DLL hashes and the live test matrix.
+## Candidate verification
+
+On 2026-11-29, the local 4.0.3/v14 working-tree candidate passed Release
+preflight with `-AllowDirty -NoRestore`. The build reported zero warnings and
+errors. xUnit passed 1907 tests, WalletPumpChecks 31, SolSessionChecks 7,
+RuntimeChecks 43 and ModSourceChecks 54. BindingCheck verified 41 method
+bindings and 7 fields. The 15-second network soak returned `SMOKE_PASS`, and
+`verify-artifacts.ps1` verified all three archives.
+
+Two Windows Unity clients ran Silksong 1.0.30000 in `Tut_01` over UDP loopback
+with separate test saves. Both reached Ready and synchronized an ability
+unlock. One client refused wallet receipts before disconnecting. The host
+spent currency during the outage, and both balances matched after rejoining
+the same room. The live run also checked ancestor renaming, nested pickup
+exception cleanup, failed clone cleanup and diagnostic export.
+
+Real Steam P2P needs a second Steam account. LAN/VPN, wider scene and revive
+coverage, and visual menu checks are still pending. Use the [release
+checklist](release-checklist.md#smoke-tests-manual) for those scenarios and the
+[older stability report](stability-plan-verification-2026-11-23.md) as a
+record template. Repeat the release gates on the exact commit before publishing.
 
 ## Coverage boundaries
 
-| Area | Automated | Manual in game |
+| Area | Automated coverage | Live coverage to check |
 |---|---|---|
 | Core protocol/state/pure logic | Yes | - |
 | Real UDP connect/reconnect/retransmit | Yes (loopback) | Yes (LAN/VPN) |
 | Reliable backlog cap and drop diagnostics | Yes (loopback) | - |
-| Unity Harmony hooks and patch targets | No | Yes |
-| Steam lobby/P2P/full mesh | No (fake transport only; the create-callback sequencing is code-reviewed) | Yes, including 3+ |
+| Unity Harmony hooks and patch targets | Binding metadata and selected adapter behavior against shims | Harmony installation and actual Unity calls |
+| Steam lobby/P2P/full mesh | Fake transport and lifecycle shims | Real Steam sessions, including 3+ |
 | Scene transitions, saves, boss phases | No | Yes |
 | Pending world/quest state across scene loads | Core rules only (`RevisionLedger`, packet size) | Yes |
 | Release archives | Packaging script checks | Install smoke |
@@ -82,7 +111,7 @@ version, release commit SHA, OS, transport and result for every manual run.
 
 ## Adding tests
 
-- Core tests only (no Unity dependency).
+- Keep the xUnit project independent of Unity. Put adapter boundary tests in a console check project.
 - Use `MockNetworkTransport.CreatePair()` for network scenarios.
 - Remote application (`RemoteApplyScope`) lives in the Mod assembly and cannot be
   used from this project; model the receive rule directly in Core instead, or

@@ -46,7 +46,7 @@ namespace SilksongCoop.Mod
         #region Plugin Constants and Static Members
         public const string PluginGuid = "com.silksong.coop";
         public const string PluginName = "Silksong Co-op Multiplayer";
-        public const string PluginVersion = "4.0.1";
+        public const string PluginVersion = "4.0.3";
 
         public static SilksongCoopPlugin? Instance { get; private set; }
         /// <summary>
@@ -152,8 +152,13 @@ namespace SilksongCoop.Mod
 
 
         // F9: while spectating, keep the free camera tethered to the partner (default) or
-        // leave it where the player died. The keybind was documented but never read.
-        private bool _spectatorCameraFollow = true;
+        // leave it where the player died. Forwarded to ReviveCoordinator so Update() and
+        // the hotkey toggle share a single flag.
+        private bool _spectatorCameraFollow
+        {
+            get => ReviveCoordinator?.SpectatorCameraFollow ?? true;
+            set { if (ReviveCoordinator != null) ReviveCoordinator.SpectatorCameraFollow = value; }
+        }
 
         private ulong? _pendingSteamLobbyJoin;
 
@@ -297,7 +302,7 @@ namespace SilksongCoop.Mod
                 Logger.LogWarning($"Steamworks transport not active: {ex.Message}");
             }
 
-            if (UdpTransport != null)
+            if (UdpTransport != null || SteamTransport != null)
             {
                 var transportService = new TransportService(UdpTransport, SteamTransport);
                 Container.RegisterSingleton<ITransportService>(_ => transportService);
@@ -345,6 +350,8 @@ namespace SilksongCoop.Mod
             }
             catch (Exception ex)
             {
+                _harmony?.UnpatchSelf();
+                _harmony = null;
                 SessionBindingError = $"Game binding initialization failed: {ex.Message}";
                 Logger.LogError($"[Coop] {SessionBindingError}");
             }
@@ -413,7 +420,8 @@ namespace SilksongCoop.Mod
                     var inventoryActions = Container.Resolve<IInventoryGameplayActions>();
                     var reviveActions = Container.Resolve<IReviveGameplayActions>();
                     _inventorySyncManager = new InventorySyncManager(sessionService, transportService, inventoryActions, InventorySync);
-                    _deathSyncManager = new DeathSyncManager(sessionService, transportService, reviveActions, DeathCoordinator);
+                    _deathSyncManager = new DeathSyncManager(sessionService, transportService, reviveActions, DeathCoordinator,
+                        HandshakeCoordinator.HasQueuedLifecycle, reason => DisconnectFromSession(reason));
                     _desyncDetector = new Core.State.DesyncDetector(EventBus!);
                     _desyncHandler = e =>
                         Logger.LogWarning($"[Coop] Desync detected ({e.Context}): local={e.LocalChecksum} remote={e.RemoteChecksum}");
@@ -454,13 +462,15 @@ namespace SilksongCoop.Mod
 
             // The first-run hint is shown once per install until the player dismisses the
             // onboarding card. It is a toast rather than a modal so it never blocks play.
+            string menuKey = Keybinds?.GetKeyLabel(KeybindManager.ToggleMenu, "F10") ?? "F10";
+            string diagKey = Keybinds?.GetKeyLabel(KeybindManager.ToggleDiagnostics, "F11") ?? "F11";
             if (OnboardingCompletedConfig?.Value == false)
             {
                 MenuUI!.Toasts.ShowInfo(
-                    Loc.T("Press F10 for the co-op menu. F11 shows network diagnostics."), 6f);
+                    Loc.T("Press {0} for the co-op menu. {1} shows network diagnostics.", menuKey, diagKey), 6f);
             }
 
-            Logger.LogInfo("Silksong Co-op initialization complete. Press F10 in game for Co-op menu.");
+            Logger.LogInfo($"Silksong Co-op initialization complete. Press {menuKey} in game for Co-op menu.");
         }
 
         /// <summary>
@@ -607,6 +617,8 @@ namespace SilksongCoop.Mod
         {
             ResetPeerReadiness();
             _vitalsSyncManager?.OnSessionEnded();
+            _inventorySyncManager?.OnSessionEnded();
+            _deathSyncManager?.OnSessionEnded();
             _remoteScenes.Clear();
             PacketRouter?.Clear();
             CloneSpawner?.ResetAllClones();
@@ -786,14 +798,6 @@ namespace SilksongCoop.Mod
             };
             if (!PacketValidator.ValidateBenchCheckpoint(packet)) return;
             HandshakeCoordinator?.BroadcastBenchCheckpoint(packet);
-            if (ActiveTransport != null && SessionState?.IsConnected == true)
-            {
-                // The checkpoint is kept in _lastBenchCheckpoint and re-sent during peer
-                // catch-up, so a refusal only delays it — but it must not be silent.
-                if (!PacketSender.SendToAll(ActiveTransport, packet, DeliveryMethod.ReliableOrdered,
-                        NetworkChannels.Death, 1024, MenuUI?.Diagnostics))
-                    SilksongCoopPlugin.LogWarn("[Coop] Transport refused a bench checkpoint broadcast.");
-            }
         }
 
         /// <summary>
@@ -816,17 +820,20 @@ namespace SilksongCoop.Mod
         public void NoteLocalHealthUpgrade(int amount) => InventoryCoordinator?.NoteLocalHealthUpgrade(amount);
         public void NoteLocalSilkUpgrade(int amount) => InventoryCoordinator?.NoteLocalSilkUpgrade(amount);
 
-        public void BroadcastHeartPieces(int count) => InventoryCoordinator?.BroadcastHeartPieces(count);
-        public void BroadcastHeartPiecesBaseline(int count) => InventoryCoordinator?.BroadcastHeartPiecesBaseline(count);
+        public void BroadcastInitialInventory() => BroadcastInitialInventory(null);
 
-        public void BroadcastSilkParts(int count) => InventoryCoordinator?.BroadcastSilkParts(count);
-        public void BroadcastSilkPartsBaseline(int count) => InventoryCoordinator?.BroadcastSilkPartsBaseline(count);
-
-        public void BroadcastInitialInventory() => InventoryCoordinator?.BroadcastInitialInventory(null);
-        public void BroadcastInitialInventory(NetworkPeerId? targetPeer) => InventoryCoordinator?.BroadcastInitialInventory(targetPeer);
+        public void BroadcastInitialInventory(NetworkPeerId? targetPeer)
+        {
+            if (targetPeer.HasValue)
+                InventoryCoordinator?.BroadcastInitialInventory(targetPeer.Value);
+            else if (SessionState?.RemotePeerIds is { } peers)
+                foreach (var peer in peers) InventoryCoordinator?.BroadcastInitialInventory(peer);
+        }
 
         public void ApplyRemoteItemUnlock(string itemId, ItemCategory category) => InventoryCoordinator?.ApplyRemoteItemUnlock(itemId, category);
         public bool TryApplyRemoteItemUnlock(string itemId, ItemCategory category) => InventoryCoordinator?.TryApplyRemoteItemUnlock(itemId, category) ?? false;
+        public UnlockResult ApplyRemoteItemUnlockWithResult(string itemId, ItemCategory category) =>
+            InventoryCoordinator?.ApplyRemoteItemUnlockWithResult(itemId, category) ?? UnlockResult.Retry;
         #endregion
 
         #region Frame Update and Lifecycle
@@ -950,7 +957,9 @@ namespace SilksongCoop.Mod
                 UpdateDesyncDetector();
                 QuestStateSync?.Poll();
 
-                bool isSpectating = Spectator.IsActive || DeathCoordinator?.CurrentState == DeathState.Spectating;
+                bool isSpectating = (ReviveCoordinator?.Spectator.IsActive ?? false) ||
+                                  Spectator.IsActive ||
+                                  DeathCoordinator?.CurrentState == DeathState.Spectating;
                 if (isSpectating && Keybinds != null && Keybinds.IsKeyDown(KeybindManager.ToggleSpectatorCamera))
                 {
                     _spectatorCameraFollow = !_spectatorCameraFollow;
@@ -1003,22 +1012,6 @@ namespace SilksongCoop.Mod
                             }
                         }
                     }
-
-                    // If spectating, tether the camera to a living partner. The
-                    // coordinator prefers a living peer's position when several exist.
-                    if (DeathCoordinator != null &&
-                        DeathCoordinator.CurrentState == DeathState.Spectating &&
-                        _spectatorCameraFollow &&
-                        remotePeers.Count > 0)
-                    {
-                        var (targetX, targetY) = DeathCoordinator.LastPartnerPosition;
-                        var camTarget = GameManager.instance?.cameraCtrl?.camTarget;
-                        if (camTarget != null)
-                        {
-                            var curPos = camTarget.transform.position;
-                            camTarget.transform.position = new Vector3(targetX, targetY, curPos.z);
-                        }
-                    }
                 }
 
                 DeathCoordinator?.UpdateTick(Time.unscaledDeltaTime);
@@ -1037,6 +1030,8 @@ namespace SilksongCoop.Mod
             _departedSceneHandle = null;
             HandshakeCoordinator?.OnSessionEnded();
             QuestStateSync?.ClearAuthoredChanges();
+            InventoryCoordinator?.ClearFragmentSave();
+            InventorySync?.ClearSnapshotTransactions();
             _vitalsSyncManager?.ResetCurrencyJournal();
             _sessionSaveScope.Reset();
         }
@@ -1050,19 +1045,26 @@ namespace SilksongCoop.Mod
         {
             if (_desyncDetector == null) return;
 
-            // While the partner is in a different scene, dead/spectating, or the clone does
+            // While a partner is in a different scene, dead/spectating, or the clone does
             // not exist yet, the shared-progress view is legitimately different (the scene
             // name itself is part of the checksum) and would report a desync every cooldown.
             // Detection resumes on the next round after the partner is visible again.
-            if (SessionState == null || !SessionState.RemotePeerId.HasValue) return;
-            var remotePeer = SessionState.RemotePeerId.Value;
-            if (CloneSpawner == null || !CloneSpawner.IsRemoteInSameScene(remotePeer)) return;
+            var session = SessionState;
+            var cloneSpawner = CloneSpawner;
+            var transport = ActiveTransport;
+            if (session?.IsConnected != true || cloneSpawner == null || transport == null) return;
+            var peers = session.RemotePeerIds;
+            if (peers.Count == 0) return;
 
             int intervalMs = (int)Math.Round(Math.Max(1f, _desyncDetector.CheckIntervalSeconds) * 1000.0);
             uint round = Core.State.DesyncRoundSchedule.ComputeRound(
                 DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                 intervalMs);
             if (_desyncRound == round) return;
+            bool hasPeerInScene = false;
+            for (int i = 0; i < peers.Count && !hasPeerInScene; i++)
+                hasPeerInScene = cloneSpawner.IsRemoteInSameScene(peers[i]);
+            if (!hasPeerInScene) return;
             _desyncRound = round;
 
             float now = Time.unscaledTime;
@@ -1079,9 +1081,6 @@ namespace SilksongCoop.Mod
 
             _desyncDetector.Update(now, checksum, round);
 
-            if (ActiveTransport == null || SessionState?.IsConnected != true || !SessionState.RemotePeerId.HasValue)
-                return;
-
             byte[] buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(DesyncChecksumFrame.FrameSize);
             try
             {
@@ -1090,13 +1089,12 @@ namespace SilksongCoop.Mod
                     round,
                     checksum);
 
-                ActiveTransport.Send(
-                    SessionState.RemotePeerId.Value,
-                    buffer,
-                    0,
-                    DesyncChecksumFrame.FrameSize,
-                    DeliveryMethod.Unreliable,
-                    NetworkChannels.Desync);
+                foreach (var peer in peers)
+                {
+                    if (cloneSpawner.IsRemoteInSameScene(peer))
+                        transport.Send(peer, buffer, 0, DesyncChecksumFrame.FrameSize,
+                            DeliveryMethod.Unreliable, NetworkChannels.Desync);
+                }
             }
             catch (Exception ex)
             {

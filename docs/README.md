@@ -12,6 +12,8 @@ User-facing setup instructions and guides are located in the [English README](..
 - **Release Notes**: [CHANGELOG.md](../CHANGELOG.md)
 - **Release Preflight**: [Release Checklist](release-checklist.md) and [Packaging Guide](RELEASING.md)
 
+The development build is `4.0.3` and uses [protocol v14](protocol-v14.md). See the [candidate verification results](testing.md#candidate-verification) for the local UDP pass and open live checks.
+
 ---
 
 ## Maintainer references
@@ -21,15 +23,16 @@ Core architectural and operational specifications governing current development:
 | Document | Purpose |
 |---|---|
 | [Architecture](architecture.md) | System overview, module decomposition (`Core` vs `Mod`), transport abstraction, and data flow. |
-| [Protocol v12](protocol-v12.md) | Wire protocol specifications: packet headers, channel layouts, serialization, and cryptographic handshake. |
+| [Protocol v14](protocol-v14.md) | Current wire protocol with ordered catch-up on Currency, Death and World. |
+| [Protocol v12](protocol-v12.md) | Wire protocol for published versions 4.0.0 and 4.0.1. |
 | [State Authority](state-authority.md) | Host authority model, distributed entity replication, pickup deduplication, and revision ledgers. |
-| [Co-op Invariants](coop-invariants.md) | Strict behavioral invariants for player death, bench respawn, currency convergence, and inventory sync. |
+| [Co-op Invariants](coop-invariants.md) | Historical implementation checklist with links to the current rules. |
 | [Game Compatibility](game-compatibility.md) | Compatibility matrix, game assembly dependencies, and runtime environment checks. |
 | [Testing Guide](testing.md) | Automated testing architecture, test tiers, deterministic mock simulations, and live game checks. |
-| [Reconnect and Resync](reconnect-and-resync.md) | Session lifecycle, delta catch-up protocol, reconnection handling, and timeout isolation. |
+| [Reconnect and Resync](reconnect-and-resync.md) | Reconnection, state replay, wallet recovery and readiness. |
 | [3+ Player Scaling Analysis](multiplayer-3plus-analysis.md) | Analysis and operational bounds for 3+ player Steam sessions. |
 | [CI Mod Runner Job](ci-mod-job.md) | GitHub Actions CI runner matrix, headless execution, and secrets handling. |
-| [Packaging & Release Process](RELEASING.md) | Release packaging scripts, reproducible builds, PDB path scrubbing, and artifact verification. |
+| [Packaging & Release Process](RELEASING.md) | Release packaging scripts, PDB path mapping and verification of published artifacts. |
 | [Release Checklist](release-checklist.md) | Operational pre-flight checklist for publishing releases. |
 | [Localization & Translating](translating.md) | XML string catalogs, localization workflow, and translation fallbacks. |
 | [Security Policy](../SECURITY.md) | Multiplayer trust model, save file mutation impact, and vulnerability disclosure. |
@@ -43,8 +46,11 @@ Recent verification milestones, test infrastructure specifications, and active c
 
 | Document | Date | Description |
 |---|---|---|
+| [Candidate verification](testing.md#candidate-verification) | 2026-11-29 | Build, automated checks, local UDP gameplay and pending Steam verification. |
+| [Audit](audit-2026-11-29.md) · [Sol plan](plan-sol-2026-11-29.md) · [Hydrogen plan](plan-hydrogen-2026-11-29.md) | 2026-11-29 | Audit findings and acceptance criteria for the 4.0.3 candidate. |
+| [Audit findings registry](audit-findings-2026-11-28.md) | 2026-11-28 | Findings and verification from the prior audit. |
 | [Stability Integration Review](stability-integration-review-2026-11-24.md) | 2026-11-24 | Branch integration, release gate fixes and test evidence. |
-| [Stability Plan Verification](stability-plan-verification-2026-11-23.md) | 2026-11-23 | Latest stability verification record across test suites and release gates. |
+| [Stability Plan Verification](stability-plan-verification-2026-11-23.md) | 2026-11-23 | Earlier stability verification and a template for the live test matrix. |
 | [Full Repository Audit Campaign Report](audit-campaign-report.md) | 2026-11-18 | Consolidated findings and remediation roadmap across all subsystems. |
 | [Audit Campaign Execution Log](audit-campaign-log.md) | 2026-11-18 | Campaign execution checkpoints and milestone progression log. |
 | [Beam Max Execution Log](beam-max-execution.md) | 2026-11-18 | BEAM_MAX implementation execution and verification checkpoint log. |
@@ -53,7 +59,7 @@ Recent verification milestones, test infrastructure specifications, and active c
 | [Verification Status (2026-11-16)](verification-2026-11-16.md) | 2026-11-16 | Automated preflight and test run records for protocol v12 development. |
 | [Verification Status (2026-11-14)](verification-2026-11-14.md) | 2026-11-14 | Initial automated verification records and test baseline. |
 | [Test Infrastructure Spec](../TEST_INFRA.md) | — | Four-tier test suite architecture, headless CI, and deterministic virtual timing. |
-| [Test Readiness Record](../TEST_READY.md) | — | Comprehensive E2E regression suite sign-off and execution semantics. |
+| [Test Readiness Record](../TEST_READY.md) | 2026-11-18 | Historical headless test campaign sign-off. |
 | [Environment Work Checklist](../TODO.md) | — | Runtime visual effects, clone geometry, and physics prober tasks. |
 
 ---
@@ -63,6 +69,7 @@ Recent verification milestones, test infrastructure specifications, and active c
 The following documents represent historical records, superseded improvement plans, earlier wire protocol versions, and older audit logs preserved for reference:
 
 ### Historical Wire Protocols
+- [Protocol v13](protocol-v13.md) — Development version 4.0.2 with scene-scoped world events and identified fragments.
 - [Protocol v11](protocol-v11.md) — Used in v3.3.x beta builds.
 - [Protocol v10](protocol-v10.md) — Legacy packet layout and serialization.
 - [Protocol v8](protocol-v8.md) — Early cooperative networking format.

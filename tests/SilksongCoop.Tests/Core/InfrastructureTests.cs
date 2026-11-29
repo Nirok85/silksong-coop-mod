@@ -196,6 +196,15 @@ namespace SilksongCoop.Tests
         }
 
         [Fact]
+        public void ObjectPool_InitialCountRespectsCapacity()
+        {
+            Assert.Equal(1, new ObjectPool<Poolable>(initialSize: 3, maxSize: 1).Count);
+            Assert.Equal(0, new ObjectPool<Poolable>(initialSize: 3, maxSize: 0).Count);
+            Assert.Throws<ArgumentOutOfRangeException>(() => new ObjectPool<Poolable>(initialSize: -1));
+            Assert.Throws<ArgumentOutOfRangeException>(() => new ObjectPool<Poolable>(maxSize: -1));
+        }
+
+        [Fact]
         public void DesyncDetector_ComputesStableChecksums()
         {
             var detector = new Core.State.DesyncDetector(new EventBus());

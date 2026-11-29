@@ -64,12 +64,14 @@ namespace SilksongCoop.Mod
                         // reload. ExitSpectatorMode performs the actual restore.
                         if (Spectator.IsActive) ExitSpectatorMode();
                         InventoryCoordinator?.OnSessionStarted(transport.IsHost);
+                        _inventorySyncManager?.OnSessionStarted(transport.IsHost);
                         EnemySync?.ResetSession();
                         InventorySync?.ResetSessionState();
                         QuestStateSync?.ResetSession();
                     }
 
-                    Logger.LogInfo($"[Coop] Peer connected: {peer}");
+                    Logger.LogInfo($"[Coop] Peer connected: {peer.Value}");
+                    SessionState?.RecordObservedPeer(peer);
                     if (firstPeer)
                     {
                         SessionState?.SetConnected(peer, transport.IsHost ? SessionRole.Host : SessionRole.Client);
@@ -120,7 +122,8 @@ namespace SilksongCoop.Mod
                     if (!ReferenceEquals(transport, ActiveTransport)) return;
                     if (SessionState == null || SessionState.Status == SessionStatus.Disconnected) return;
 
-                    Logger.LogInfo($"[Coop] Peer disconnected: {peer}, reason: {reason}");
+                    Logger.LogInfo($"[Coop] Peer disconnected: {peer.Value}, reason: {reason}");
+                    SessionState.RecordObservedPeer(peer);
 
                     bool wasHost = SessionState.Role == SessionRole.Host;
                     bool wasPrimary = SessionState.RemotePeerId == peer;
@@ -131,6 +134,8 @@ namespace SilksongCoop.Mod
                     bool endSession = wasLastPeer || (!wasHost && wasPrimary);
 
                     _vitalsSyncManager?.OnCurrencyPeerDisconnected(peer);
+                    _deathSyncManager?.RemovePeer(peer);
+                    _inventorySyncManager?.RemovePeer(peer);
                     _remoteScenes.Remove(peer);
                     HandshakeCoordinator?.ResetPeerState(peer);
                     SessionState.RemoveRemotePeer(peer);
@@ -174,6 +179,8 @@ namespace SilksongCoop.Mod
                     SessionState.SetDisconnected(reason);
                     ResetDesyncTracking();
                     _vitalsSyncManager?.OnSessionEnded();
+                    _inventorySyncManager?.OnSessionEnded();
+                    _deathSyncManager?.OnSessionEnded();
                     EventBus?.Publish(new SessionEndedEvent { Reason = reason });
                     MenuUI?.Diagnostics?.OnSessionEnded();
                     // In a 3+ session the transport may disconnect several peers in one
@@ -238,22 +245,21 @@ namespace SilksongCoop.Mod
                     // Schedule auto-reconnect on unexpected disconnect
                     bool autoReconnect = AutoReconnectConfig?.Value ?? true;
                     int maxAttempts = Math.Clamp(MaxReconnectAttemptsConfig?.Value ?? 5, 1, 10);
-                    if (autoReconnect && !wasHost && reason != DisconnectReason.GracefulDisconnect && reason != DisconnectReason.PeerDisconnected && reason != DisconnectReason.None && reason != DisconnectReason.VersionMismatch)
+                    bool creatingLobby = _sessionService?.CurrentAttempt.Stage == SessionAttemptStage.CreatingLobby;
+                    if (autoReconnect && !wasHost && !creatingLobby && !string.IsNullOrEmpty(reconnectTarget) &&
+                        reason != DisconnectReason.GracefulDisconnect && reason != DisconnectReason.PeerDisconnected &&
+                        reason != DisconnectReason.None && reason != DisconnectReason.VersionMismatch)
                     {
                         if (_reconnectAttempts < maxAttempts)
                         {
                             _reconnectIsSteam = (transport == SteamTransport);
                             _reconnectAddress = reconnectTarget;
-
-                            if (!string.IsNullOrEmpty(_reconnectAddress))
-                            {
-                                _reconnectAttempts++;
-                                float backoff = Math.Min((float)Math.Pow(2, _reconnectAttempts - 1), 16f);
-                                _nextReconnectTime = Time.unscaledTime + backoff;
-                                _reconnectPending = true;
-                                Logger.LogInfo($"[Coop] Auto-reconnect scheduled in {backoff}s (attempt {_reconnectAttempts}/{maxAttempts})");
-                                MenuUI?.SetStatusMessage(Loc.T("Disconnected. Reconnecting in {0}s...", backoff));
-                            }
+                            _reconnectAttempts++;
+                            float backoff = Math.Min((float)Math.Pow(2, _reconnectAttempts - 1), 16f);
+                            _nextReconnectTime = Time.unscaledTime + backoff;
+                            _reconnectPending = true;
+                            Logger.LogInfo($"[Coop] Auto-reconnect scheduled in {backoff}s (attempt {_reconnectAttempts}/{maxAttempts})");
+                            MenuUI?.SetStatusMessage(Loc.T("Disconnected. Reconnecting in {0}s...", backoff));
                         }
                         else
                         {

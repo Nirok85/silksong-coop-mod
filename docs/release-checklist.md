@@ -5,26 +5,27 @@
 
 ## Pre-release
 
-- [ ] `pwsh ./scripts/preflight-release.ps1 -AllowDirty` passes while preparing the release commit.
-- [ ] After the release commit, `pwsh ./scripts/preflight-release.ps1` passes on a clean tree (versions, changelog, both READMEs, ROADMAP, build, tests).
+- [ ] `pwsh ./scripts/preflight-release.ps1 -ManagedDir '<managed-dir>' -AllowDirty` passes while preparing the release commit.
+- [ ] After the release commit, rerun full preflight on a clean tree without `-AllowDirty`. Check versions, changelog, both READMEs, roadmap, build and tests.
 - [ ] All tests pass and none are unexpectedly skipped (do not gate on a hard-coded count).
 - [ ] Core and Mod build with 0 compiler warnings (TreatWarningsAsErrors=true; NU1900 is a NuGet network warning).
-- [ ] Protocol version is unchanged or bumped and documented in the current contract (`docs/protocol-v12.md`) and `docs/state-authority.md`.
+- [ ] Protocol version is unchanged or bumped and documented in the [current wire specification](README.md#maintainer-references) and [state authority model](state-authority.md).
 - [ ] Plugin version and assembly versions bumped to `<version>` in both csproj files and `PluginVersion`.
+- [ ] The candidate has a new mod version in metadata and archive names before distribution. Keep the previously published archives and their hashes available for rollback.
 - [ ] Release commit SHA recorded together with the version.
 - [ ] Upgrade and rollback guidance updated in the current protocol specification and release notes; add a dedicated migration guide if needed.
-- [ ] CHANGELOG.md updated (`[Unreleased]` moved to `[<version>]`).
+- [ ] The `[<version>]` section in CHANGELOG.md has the release date and final notes.
 - [ ] README.md / README.ru.md updated - limits section matches what is implemented.
 
 ## Build
 
 - [ ] Clean checkout build (`dotnet build` from scratch).
-- [ ] `pwsh ./scripts/package-release.ps1 -ManagedDir <path> -BepInExSha256 <pinned-hash>` (or the bash script) produced the full, plugin-only and Thunderstore ZIPs plus `SilksongCoop_v<version>_SHA256SUMS.txt`.
+- [ ] `pwsh ./scripts/package-release.ps1 -ManagedDir '<managed-dir>'` produced the full, plugin-only and Thunderstore ZIPs plus `SilksongCoop_v<version>_SHA256SUMS.txt`. Supply a SHA-256 pin if you provide a custom BepInEx ZIP.
 - [ ] `pwsh ./scripts/verify-artifacts.ps1 -Version <version>` passes: hashes, layouts, DLL versions and PDB identities match, and unpacking preserves the active configuration.
 - [ ] `pwsh ./scripts/release-notes.ps1 -Version <version> -OutputPath dist/<version>/release-notes.md` produces the GitHub release body from CHANGELOG.md.
 - [ ] Run the packager twice and confirm the second run does not keep files removed from staging (no stale ZIP entries).
-- [ ] Extract both archives on Windows and Unix and confirm entry names use `/`, required docs/licenses are present, and no `bin/`/`obj/` or secrets are included.
-- [ ] Verify the DLL `ProductVersion` inside each archive starts with the release version.
+- [ ] Extract the archives on Windows and Unix and confirm entry names use `/`, required docs/licenses are present, and no `bin/`/`obj/` or secrets are included.
+- [ ] Verify the DLL `ProductVersion` equals the release version, with optional build metadata introduced by `+`.
 - [ ] Re-download the published assets and compare their SHA256 with the manifest.
 - [ ] Optional: `dotnet run --project tools/SilksongCoop.Benchmarks -c Release -- --filter "*" --job dry` succeeds.
 

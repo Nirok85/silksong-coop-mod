@@ -52,11 +52,12 @@ transport.OnDataReceived += (peer, data, offset, length) =>
     }
 };
 
-Console.WriteLine($"Connecting to {target} for {seconds}s...");
+Console.WriteLine($"Connecting for {seconds}s...");
 transport.Connect(target);
 
 uint tick = 0;
 long lastVitals = 0;
+bool sentVitals = false;
 var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(seconds);
 while (DateTime.UtcNow < deadline)
 {
@@ -71,15 +72,18 @@ while (DateTime.UtcNow < deadline)
             CurrentHealth = 7,
             CurrentSilk = 9,
             MaxHealth = 9,
-            MaxSilkSpools = 1,
+            MaxSilkSpools = 9,
             NeedleUpgradeLevel = 1
         };
         byte[] buffer = new byte[64];
         var writer = new PacketWriter(buffer);
         vitals.Serialize(ref writer);
-        transport.Send(new NetworkPeerId(1), buffer, 0, writer.Position,
-            DeliveryMethod.ReliableOrdered, NetworkChannels.Vitals);
-        Console.WriteLine($"SENT_VITALS hp=7/9 silk=9/9 tick={tick}");
+        if (transport.Send(new NetworkPeerId(1), buffer, 0, writer.Position,
+                DeliveryMethod.ReliableOrdered, NetworkChannels.Vitals))
+        {
+            sentVitals = true;
+            Console.WriteLine($"SENT_VITALS hp=7/9 silk=9/9 tick={tick}");
+        }
     }
 
     Thread.Sleep(10);
@@ -88,3 +92,4 @@ while (DateTime.UtcNow < deadline)
 Console.WriteLine($"FINAL connected={connected} rtt={transport.RoundTripTimeMs} loss={transport.PacketLossPercent}");
 foreach (var pair in counts)
     Console.WriteLine($"RX {pair.Key} = {pair.Value}");
+return connected && sentVitals ? 0 : 1;

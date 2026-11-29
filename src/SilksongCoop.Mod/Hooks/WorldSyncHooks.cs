@@ -63,8 +63,9 @@ namespace SilksongCoop.Mod.Hooks
 
         [HarmonyPrefix]
         [HarmonyPatch(typeof(CurrencyObjectBase), nameof(CurrencyObjectBase.DoCollect))]
-        public static void PrefixDoCollect(CurrencyObjectBase __instance)
+        public static void PrefixDoCollect(CurrencyObjectBase __instance, out (ulong Key, float X, float Y) __state)
         {
+            __state = (PickupContext.CurrentKey, PickupContext.CurrentX, PickupContext.CurrentY);
             PickupContext.End();
             if (RemoteApplyScope.IsActive) return;
             if (SilksongCoopPlugin.Instance?.CanTrackCurrency != true) return;
@@ -76,11 +77,12 @@ namespace SilksongCoop.Mod.Hooks
             PickupContext.Begin(key, position.x, position.y);
         }
 
-        [HarmonyPostfix]
+        [HarmonyFinalizer]
         [HarmonyPatch(typeof(CurrencyObjectBase), nameof(CurrencyObjectBase.DoCollect))]
-        public static void PostfixDoCollect()
+        public static void FinishDoCollect((ulong Key, float X, float Y) __state)
         {
-            PickupContext.End();
+            if (__state.Key == 0) PickupContext.End();
+            else PickupContext.Begin(__state.Key, __state.X, __state.Y);
         }
 
         [HarmonyPostfix]

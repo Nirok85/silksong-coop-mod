@@ -47,6 +47,7 @@ namespace SilksongCoop.Mod.Clones
         /// <param name="isPlayer2">True if this is player 2, false for player 1.</param>
         public void SpawnRemotePlayer(NetworkPeerId peerId, bool isPlayer2)
         {
+            GameObject? cloneGo = null;
             try
             {
                 // Edge Case E01: If clone already exists for this peer, clean up prior instance
@@ -61,7 +62,7 @@ namespace SilksongCoop.Mod.Clones
 
                 // Create clean GameObject hierarchy with matching layer and position from local hero
                 var hero = HeroController.instance;
-                var cloneGo = new GameObject($"RemoteHornet_{peerId.Value}");
+                cloneGo = new GameObject($"RemoteHornet_{peerId.Value}");
                 if (hero != null)
                 {
                     cloneGo.layer = hero.gameObject.layer;
@@ -146,10 +147,12 @@ namespace SilksongCoop.Mod.Clones
                 }
 
                 _activeClones[peerId] = controller;
+                cloneGo = null;
             }
             catch (Exception ex)
             {
-                SilksongCoopPlugin.LogWarn($"[RemoteHornetSpawner] SpawnRemotePlayer error for peer {peerId}: {ex.Message}");
+                if (cloneGo != null) Destroy(cloneGo);
+                SilksongCoopPlugin.LogWarn($"[RemoteHornetSpawner] SpawnRemotePlayer error for peer {peerId.Value}: {ex.Message}");
             }
         }
 

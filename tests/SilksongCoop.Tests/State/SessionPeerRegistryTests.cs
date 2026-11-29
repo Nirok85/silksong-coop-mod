@@ -1,3 +1,6 @@
+using System;
+using System.Collections.Concurrent;
+using System.Threading.Tasks;
 using SilksongCoop.Core.Networking;
 using SilksongCoop.Core.State;
 using Xunit;
@@ -7,7 +10,7 @@ namespace SilksongCoop.Tests.State
     public class SessionPeerRegistryTests
     {
         [Fact]
-        public void SetConnected_RegistersReadyPeer()
+        public void SetConnected_RegistersAuthenticatedPeer()
         {
             var session = new CoopSessionState();
             var peer = new NetworkPeerId(2, "Partner");
@@ -15,9 +18,9 @@ namespace SilksongCoop.Tests.State
             session.SetConnected(peer, SessionRole.Client);
 
             Assert.Equal(1, session.Peers.Count);
-            Assert.Single(session.Peers.ReadyPeers);
+            Assert.Empty(session.Peers.ReadyPeers);
             Assert.True(session.Peers.TryGet(peer, out var record));
-            Assert.Equal(PeerState.Ready, record.State);
+            Assert.Equal(PeerState.Authenticated, record.State);
         }
 
         [Fact]
@@ -50,6 +53,59 @@ namespace SilksongCoop.Tests.State
             session.SetDisconnected();
 
             Assert.Equal(0, session.Peers.Count);
+            Assert.Empty(session.RemotePeerIds);
+        }
+
+        [Fact]
+        public void DisplayNameRefreshKeepsReadinessUntilPeerReconnects()
+        {
+            var session = new CoopSessionState();
+            var peer = new NetworkPeerId(2, "Before");
+            var renamed = new NetworkPeerId(2, "After");
+
+            session.SetConnected(peer, SessionRole.Host);
+            session.SetRemotePeerState(peer, PeerState.Ready);
+            session.AddRemotePeer(renamed);
+
+            Assert.Equal("After", Assert.Single(session.Peers.ReadyPeers).DisplayName);
+            session.RemoveRemotePeer(renamed);
+            session.AddRemotePeer(renamed);
+            Assert.Empty(session.Peers.ReadyPeers);
+        }
+
+        [Fact]
+        public async Task ConcurrentRemovalCommitsWhileAddNotificationIsRunning()
+        {
+            var session = new CoopSessionState();
+            var peer = new NetworkPeerId(2);
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var events = new ConcurrentQueue<string>();
+            session.Peers.OnPeerAdded += _ =>
+            {
+                events.Enqueue("added");
+                entered.TrySetResult(true);
+                release.Task.GetAwaiter().GetResult();
+            };
+            session.OnStatusChanged += (_, status) => events.Enqueue(status.ToString());
+            session.OnPeerJoined += _ => events.Enqueue("joined");
+            session.Peers.OnPeerRemoved += _ => events.Enqueue("removed");
+            session.OnPeerLeft += (_, _) => events.Enqueue("left");
+
+            var connect = Task.Run(() => session.SetConnected(peer, SessionRole.Host));
+            try
+            {
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                await Task.Run(() => session.SetDisconnected()).WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.Empty(session.RemotePeerIds);
+                Assert.Empty(session.Peers.Peers);
+            }
+            finally
+            {
+                release.TrySetResult(true);
+            }
+            await connect.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(new[] { "added", "Connected", "joined", "removed", "Disconnected", "left" }, events.ToArray());
         }
 
         [Fact]

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using SilksongCoop.Core.Events;
+using SilksongCoop.Core.Networking;
 
 namespace SilksongCoop.Core.State
 {
@@ -31,10 +32,12 @@ namespace SilksongCoop.Core.State
         }
 
         private const int MaxRetainedRounds = 8;
+        private const int MaxPendingSendersPerRound = 64;
 
         private readonly IEventBus _eventBus;
         private readonly Dictionary<uint, uint> _localSamples = new Dictionary<uint, uint>();
-        private readonly Dictionary<uint, uint> _pendingRemote = new Dictionary<uint, uint>();
+        private readonly Dictionary<uint, Dictionary<ulong, (uint Checksum, string Context)>> _pendingRemote =
+            new Dictionary<uint, Dictionary<ulong, (uint Checksum, string Context)>>();
         private readonly List<uint> _pruneScratch = new List<uint>(MaxRetainedRounds);
 
         private float _lastReportTime = float.NegativeInfinity;
@@ -81,10 +84,13 @@ namespace SilksongCoop.Core.State
             _localSamples[round] = localChecksum;
             Prune();
 
-            if (_pendingRemote.TryGetValue(round, out uint earlyRemote))
+            if (_pendingRemote.TryGetValue(round, out var earlyRemotes))
             {
                 _pendingRemote.Remove(round);
-                ReportIfMismatch(localChecksum, earlyRemote, round, now, "state");
+                foreach (var early in earlyRemotes.Values)
+                {
+                    ReportIfMismatch(localChecksum, early.Checksum, round, now, early.Context);
+                }
             }
         }
 
@@ -95,13 +101,28 @@ namespace SilksongCoop.Core.State
         /// </summary>
         /// <returns>True when a desync event was published.</returns>
         public bool OnRemoteChecksumReceived(uint remoteChecksum, uint round, float now, string context = "state")
+            => OnRemoteChecksumReceived(default, remoteChecksum, round, now, context);
+
+        /// <summary>
+        /// Handles a remote sample from a specific peer so early checksums from multiple
+        /// guests in the same round do not overwrite one another before the local sample runs.
+        /// </summary>
+        public bool OnRemoteChecksumReceived(NetworkPeerId sender, uint remoteChecksum, uint round, float now, string context = "state")
         {
             if (!Enabled) return false;
 
             if (_localSamples.TryGetValue(round, out uint localChecksum))
                 return ReportIfMismatch(localChecksum, remoteChecksum, round, now, context);
 
-            _pendingRemote[round] = remoteChecksum;
+            if (!_pendingRemote.TryGetValue(round, out var bySender))
+            {
+                bySender = new Dictionary<ulong, (uint Checksum, string Context)>();
+                _pendingRemote[round] = bySender;
+            }
+            if (bySender.Count < MaxPendingSendersPerRound || bySender.ContainsKey(sender.Value))
+            {
+                bySender[sender.Value] = (remoteChecksum, context);
+            }
             Prune();
             return false;
         }
@@ -142,7 +163,7 @@ namespace SilksongCoop.Core.State
             PruneMap(_pendingRemote);
         }
 
-        private void PruneMap(Dictionary<uint, uint> samples)
+        private void PruneMap<TValue>(Dictionary<uint, TValue> samples)
         {
             if (samples.Count == 0) return;
 

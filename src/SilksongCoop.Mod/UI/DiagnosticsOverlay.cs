@@ -45,6 +45,7 @@ namespace SilksongCoop.Mod.UI
         private readonly NetworkDiagnostics _diagnostics;
         private readonly Func<float>? _tickRateProvider;
         private readonly Func<PeerDiagnosticsSnapshot>? _peerProvider;
+        private readonly Func<string>? _diagnosticsKeyProvider;
         private bool _isVisible;
 
         // Cached 1x1 textures for drawing solid-color backgrounds/lines.
@@ -107,11 +108,13 @@ namespace SilksongCoop.Mod.UI
         public DiagnosticsOverlay(
             NetworkDiagnostics diagnostics,
             Func<float>? tickRateProvider = null,
-            Func<PeerDiagnosticsSnapshot>? peerProvider = null)
+            Func<PeerDiagnosticsSnapshot>? peerProvider = null,
+            Func<string>? diagnosticsKeyProvider = null)
         {
             _diagnostics = diagnostics;
             _tickRateProvider = tickRateProvider;
             _peerProvider = peerProvider;
+            _diagnosticsKeyProvider = diagnosticsKeyProvider;
         }
 
         #endregion
@@ -214,8 +217,9 @@ namespace SilksongCoop.Mod.UI
                 // P2: cached styles — the old code allocated 8 new GUIStyle objects on
                 // EVERY OnGUI call (2-4 per frame) inside the overlay's draw path.
                 var titleStyle = _titleStyle ??= CreateOverlayStyle(13, FontStyle.Bold, SilksongSkin.TextTitle);
+                string diagKey = _diagnosticsKeyProvider?.Invoke() ?? "F11";
                 GUI.Label(new Rect(x + Padding, y + 6, TotalWidth - Padding * 2, 18),
-                    Loc.T("Network Diagnostics [F11]"), titleStyle);
+                    Loc.T("Network Diagnostics [{0}]", diagKey), titleStyle);
 
                 float cursorY = y + 24f;
 

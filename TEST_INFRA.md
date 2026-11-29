@@ -110,6 +110,7 @@ tests/SilksongCoop.Tests/
 | `RemediationTestHarness` | Pure models and test doubles for cross-feature scenarios. | Scenarios named “RealWorld” are still headless. |
 | `Integration/RealUdpLifecycleTests.cs`, `Integration/EndToEndUdpReliabilityTests.cs` | Real local sockets and elapsed time. | Checks UDP delivery, reconnect and backpressure. Timing depends on the host. |
 | Runtime, ModSource and WalletPump console checks | Selected production adapter source compiled against shims. | Checks production decisions at the adapter boundary. Unity physics and Steam callbacks are outside the fixture. |
+| SolSessionChecks | Production session lifecycle compiled against shims, with a real UDP loopback scenario. | Checks session transitions, binding failures and reconnect with the same room code. |
 
 Run the headless suite as described in [the testing guide](docs/testing.md).
 Keep xUnit, console adapter, UDP loopback and in-game results distinct.
@@ -134,7 +135,10 @@ and the fixture before replacing any of them.
 The test runner discovery list and TRX describe the complete suite. Table rows
 above document selected scenarios and are not a test count.
 
-## 5. Coverage Thresholds & Quality Metrics
+## 5. Historical campaign metrics
+
+The counts below are from the test consolidation campaign. See the [4.0.3
+candidate verification](docs/testing.md#candidate-verification) for a later run.
 
 | Suite / Tier | Category | Minimum Required | Delivered Count | Status |
 |:------------:|----------|:----------------:|:---------------:|:------:|

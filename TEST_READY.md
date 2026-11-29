@@ -1,5 +1,7 @@
 # TEST_READY — SilksongCoop Comprehensive E2E Regression Suite
 
+> Historical headless test campaign record. See [candidate verification](docs/testing.md#candidate-verification) for current results.
+
 **Publication Date**: 2026-11-18  
 **Author**: E2E Test Suite Architect & Writer\
 **Status**: **READY — 100% VERIFIED PASSING**  

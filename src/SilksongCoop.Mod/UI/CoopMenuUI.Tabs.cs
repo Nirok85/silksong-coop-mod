@@ -160,7 +160,7 @@ namespace SilksongCoop.Mod.UI
             GUILayout.Label(Loc.T("GETTING STARTED"), _styleTitle ?? Skin.label);
             GUILayout.Label(Loc.T("1. One player hosts a game: UDP for LAN/VPN, Steam for friends."));
             GUILayout.Label(Loc.T("2. The other player joins with the room code, IP:port or Steam lobby."));
-            GUILayout.Label(Loc.T("3. F11 shows live network diagnostics; Settings can save a diagnostics file."));
+            GUILayout.Label(Loc.T("3. {0} shows live network diagnostics; Settings can save a diagnostics file.", GetDiagnosticsKeyLabel()));
             GUILayout.Space(4);
             if (GUILayout.Button(Loc.T("Got it"), GUILayout.Height(24)))
             {
@@ -258,11 +258,15 @@ namespace SilksongCoop.Mod.UI
             }
             else
             {
+                var lifecycle = SilksongCoopPlugin.Instance?.SessionLifecycle;
+                bool isCreatingLobby = lifecycle?.CurrentAttempt.Stage == Services.SessionAttemptStage.CreatingLobby;
+
                 GUILayout.Label(Loc.T("START A SESSION"), _styleTitle ?? Skin.label);
                 GUILayout.Space(4);
                 GUILayout.Label(Loc.T("Host a game for your partner to join"), _styleSubtitle ?? Skin.label);
                 GUILayout.Space(12);
 
+                GUI.enabled = !isCreatingLobby;
                 if (GUILayout.Button(Loc.T("HOST  Steam  P2P  Lobby"), GUILayout.Height(38)))
                 {
                     HostSteamSession();
@@ -277,6 +281,20 @@ namespace SilksongCoop.Mod.UI
                 }
 
                 GUILayout.Label(Loc.T("Best with Radmin VPN or LAN. Share the full room code with your partner."), _styleSubtitle ?? Skin.label);
+                GUI.enabled = true;
+
+                if (isCreatingLobby && lifecycle != null)
+                {
+                    GUILayout.Space(8);
+                    GUILayout.BeginHorizontal(Skin.box);
+                    GUILayout.Label(Loc.T("Creating Steam lobby..."), GUILayout.ExpandWidth(true));
+                    if (GUILayout.Button(Loc.T("Cancel"), GUILayout.Width(80), GUILayout.Height(22)))
+                    {
+                        lifecycle.CancelAttempt(lifecycle.CurrentAttempt.Id);
+                        _toasts.ShowInfo(Loc.T("Connection cancelled"));
+                    }
+                    GUILayout.EndHorizontal();
+                }
             }
         }
 
@@ -361,7 +379,23 @@ namespace SilksongCoop.Mod.UI
             GUILayout.Space(10);
 
             // Connect buttons
+            var lifecycle = SilksongCoopPlugin.Instance?.SessionLifecycle;
+            var currentAttempt = lifecycle?.CurrentAttempt ?? default;
+            bool isResolving = currentAttempt.Stage == Services.SessionAttemptStage.ResolvingAddress;
             bool canConnect = !isConnecting && !string.IsNullOrWhiteSpace(_inputAddressOrCode);
+
+            if (isResolving && lifecycle != null)
+            {
+                GUILayout.BeginHorizontal(Skin.box);
+                GUILayout.Label(Loc.T("Resolving {0}...", currentAttempt.Address ?? ""), GUILayout.ExpandWidth(true));
+                if (GUILayout.Button(Loc.T("Cancel"), GUILayout.Width(80), GUILayout.Height(22)))
+                {
+                    lifecycle.CancelAttempt(currentAttempt.Id);
+                    _toasts.ShowInfo(Loc.T("Connection cancelled"));
+                }
+                GUILayout.EndHorizontal();
+                GUILayout.Space(6);
+            }
 
             GUI.enabled = canConnect;
             if (GUILayout.Button(Loc.T("JOIN  via  IP / Code"), GUILayout.Height(32)))

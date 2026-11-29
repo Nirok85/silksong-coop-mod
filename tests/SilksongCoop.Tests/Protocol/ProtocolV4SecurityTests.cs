@@ -17,11 +17,12 @@ namespace SilksongCoop.Tests
     public class ProtocolV4SecurityTests
     {
         [Fact]
-        public void ProtocolVersion_IsTwelve_AndSessionKeyUsesV12DomainLabel()
+        public void ProtocolVersion_IsFourteen_AndSessionKeyUsesV14DomainLabel()
         {
-            // v11 changed the currency packet layout, so the revision
+            // v13 adds the origin scene to world events, so the revision
             // label must move with it: peers on different layouts share no session key.
-            Assert.Equal((ushort)12, NetworkProtocol.Version);
+            // v14 also requires a World catch-up marker before the peer is ready.
+            Assert.Equal((ushort)14, NetworkProtocol.Version);
             Assert.Equal(NetworkProtocol.Version, LiteNetLibTransport.ProtocolVersion);
 
             const string code = "SK-PROTOCOL-FIVE";
@@ -37,7 +38,7 @@ namespace SilksongCoop.Tests
             Buffer.BlockCopy(nonce, 0, message, label.Length, nonce.Length);
 
             Assert.Equal(hmac.ComputeHash(message), key);
-            Assert.Equal("SilksongCoop-Session-v12", NetworkProtocol.SessionLabel);
+            Assert.Equal("SilksongCoop-Session-v14", NetworkProtocol.SessionLabel);
         }
 
         [Fact]

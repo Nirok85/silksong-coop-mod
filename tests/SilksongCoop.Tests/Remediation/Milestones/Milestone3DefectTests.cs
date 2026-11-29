@@ -29,6 +29,7 @@ namespace SilksongCoop.Tests
     /// 8. PERF-01: Avoid redundant palette enforcement traversal for Player 1 in PaletteSwapController.
     /// 9. PERF-02: Eliminate per-frame heap allocations from diagnostics summary in DiagnosticsOverlay.
     /// </summary>
+    [Collection("Concurrency stress")]
     public class Milestone3DefectTests
     {
         #region 1. LOW-02: Prevent Struct Torn Reads via Immutable Reference Type RemotePeerVitals
@@ -73,7 +74,7 @@ namespace SilksongCoop.Tests
             // Invariant maintained by writers: Silk == Health * 2, MaxHealth == Health + 10.
             // A multi-word struct read could observe Health from write N and Silk from write N-1 (torn read).
             // An immutable reference type guarantees that readers observe a consistent instance snapshot.
-            var writerTask = Task.Run(() =>
+            var writerTask = Task.Factory.StartNew(() =>
             {
                 int step = 1;
                 while (!token.IsCancellationRequested)
@@ -105,12 +106,12 @@ namespace SilksongCoop.Tests
 
                     if ((step & 0x1F) == 0) Thread.Yield();
                 }
-            });
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
             var readerTasks = new Task[6];
             for (int r = 0; r < readerTasks.Length; r++)
             {
-                readerTasks[r] = Task.Run(() =>
+                readerTasks[r] = Task.Factory.StartNew(() =>
                 {
                     while (!token.IsCancellationRequested)
                     {
@@ -151,7 +152,7 @@ namespace SilksongCoop.Tests
                             }
                         }
                     }
-                });
+                }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             }
 
             await Task.WhenAll(readerTasks);

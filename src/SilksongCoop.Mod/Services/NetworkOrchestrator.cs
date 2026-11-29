@@ -286,7 +286,7 @@ namespace SilksongCoop.Mod.Services
                         }
                         else
                         {
-                            SilksongCoopPlugin.LogWarn($"[NetworkOrchestrator] Transform send refused for peer {recipients[i]}.");
+                            SilksongCoopPlugin.LogWarn($"[NetworkOrchestrator] Transform send refused for peer {recipients[i].Value}.");
                         }
                     }
                 }

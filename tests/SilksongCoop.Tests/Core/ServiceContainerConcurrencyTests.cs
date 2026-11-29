@@ -43,13 +43,22 @@ namespace SilksongCoop.Tests
                 {
                     start.Wait();
                     results[index] = container.Resolve<ICounterService>();
-                });
+                })
+                {
+                    IsBackground = true
+                };
                 threads[i].Start();
             }
 
             start.Set();
-            for (int i = 0; i < threads.Length; i++)
-                threads[i].Join();
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            var timeout = System.TimeSpan.FromSeconds(10);
+            foreach (var thread in threads)
+            {
+                var remaining = timeout - timer.Elapsed;
+                Assert.True(remaining > System.TimeSpan.Zero && thread.Join(remaining),
+                    "Concurrent service resolution timed out.");
+            }
 
             Assert.Equal(1, created);
             var first = results[0];

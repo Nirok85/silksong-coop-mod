@@ -13,10 +13,8 @@ namespace SilksongCoop.Tests
         [Fact]
         public void SameAbsoluteTime_ProducesSameRound()
         {
-            long now = 1_700_000_123_456;
-            Assert.Equal(
-                DesyncRoundSchedule.ComputeRound(now, 5000),
-                DesyncRoundSchedule.ComputeRound(now, 5000));
+            const long now = 1_700_000_123_456;
+            Assert.Equal(340_000_024u, DesyncRoundSchedule.ComputeRound(now, 5000));
         }
 
         [Fact]
@@ -72,6 +70,7 @@ namespace SilksongCoop.Tests
         {
             Assert.Equal(unchecked((uint)-1), DesyncRoundSchedule.ComputeRound(-1, 5000));
             Assert.Equal(unchecked((uint)-2), DesyncRoundSchedule.ComputeRound(-5001, 5000));
+            Assert.Equal(1161359156u, DesyncRoundSchedule.ComputeRound(long.MinValue, 5000));
         }
     }
 }

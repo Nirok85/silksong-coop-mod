@@ -10,6 +10,10 @@ using Xunit;
 
 namespace SilksongCoop.Tests
 {
+    [CollectionDefinition("Concurrency stress", DisableParallelization = true)]
+    public sealed class ConcurrencyStressCollection { }
+
+    [Collection("Concurrency stress")]
     public class ChallengerInterpolationAndConcurrencyTests
     {
         #region 1. Mathematical Verification: HermiteSpline Boundary & Continuity

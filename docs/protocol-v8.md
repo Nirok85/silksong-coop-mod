@@ -1,6 +1,6 @@
 # Protocol v8
 
-Historical specification. See [protocol v12](protocol-v12.md) for the current contract.
+Historical specification. See [protocol v14](protocol-v14.md) for the development contract.
 
 ## Version negotiation
 

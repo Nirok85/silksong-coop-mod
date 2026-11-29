@@ -1,5 +1,6 @@
 using SilksongCoop.Core.Networking;
 using SilksongCoop.Core.Protocol.Packets;
+using SilksongCoop.Core.State;
 
 namespace SilksongCoop.Mod.Services
 {
@@ -9,6 +10,7 @@ namespace SilksongCoop.Mod.Services
     /// </summary>
     public interface IInventoryGameplayActions
     {
+        UnlockResult ApplyRemoteItemUnlockWithResult(string itemId, ItemCategory category);
         bool TryApplyRemoteItemUnlock(string itemId, ItemCategory category);
         void ApplyRemoteItemUnlock(string itemId, ItemCategory category);
     }

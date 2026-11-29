@@ -1,6 +1,6 @@
 # Silksong Co-op Mod — Глобальный план улучшений (15 пунктов)
 
-Текущий релиз: [v4.0.1](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.1), протокол v12. v4.0.1 содержит только исправления документации.
+Текущий релиз — [v4.0.1](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.1), протокол v12. v4.0.1 содержит только исправления документации. Кандидат v4.0.3 использует протокол v14. Результаты живого UDP-прогона и открытые проверки Steam см. в [руководстве по тестированию](docs/testing.md#candidate-verification).
 
 > Остальная часть файла — исторический backlog из 15 пунктов и снимки прошлых
 > релизов. [`docs/improvement-plan-2026-11.md`](docs/improvement-plan-2026-11.md)

@@ -2,8 +2,10 @@
 <translations language="ru">
   <!-- Notifications and HUD -->
   <text key="Network diagnostics: ON (F10 - co-op menu)">Диагностика сети: ВКЛ (F10 — меню коопа)</text>
+  <text key="Network diagnostics: ON ({0} - co-op menu)">Диагностика сети: ВКЛ ({0} — меню коопа)</text>
   <text key="Network diagnostics: OFF">Диагностика сети: ВЫКЛ</text>
   <text key="Press F10 for the co-op menu. F11 shows network diagnostics.">F10 — меню коопа, F11 — диагностика сети.</text>
+  <text key="Press {0} for the co-op menu. {1} shows network diagnostics.">{0} — меню коопа, {1} — диагностика сети.</text>
   <text key="Partner">Напарник</text>
   <text key="Partner online">Напарник в сети</text>
   <text key="Load a save to start co-op">Загрузите сохранение для кооператива</text>
@@ -32,6 +34,7 @@
   <text key="1. One player hosts a game: UDP for LAN/VPN, Steam for friends.">1. Один игрок создаёт игру: UDP для LAN/VPN, Steam для друзей.</text>
   <text key="2. The other player joins with the room code, IP:port or Steam lobby.">2. Второй игрок подключается по коду комнаты, IP:port или лобби Steam.</text>
   <text key="3. F11 shows live network diagnostics; Settings can save a diagnostics file.">3. F11 показывает сетевую диагностику; в настройках можно сохранить файл диагностики.</text>
+  <text key="3. {0} shows live network diagnostics; Settings can save a diagnostics file.">3. {0} показывает сетевую диагностику; в настройках можно сохранить файл диагностики.</text>
   <text key="Got it">Понятно</text>
   <!-- Host tab -->
   <text key="YOUR SESSION">ВАША СЕССИЯ</text>
@@ -46,7 +49,9 @@
   <text key="START A SESSION">НАЧАТЬ СЕССИЮ</text>
   <text key="Host a game for your partner to join">Создайте игру, к которой подключится напарник</text>
   <text key="HOST  UDP  (Direct IP)">СОЗДАТЬ  UDP  (прямой IP)</text>
+  <text key="HOST  UDP  (Room Code)">СОЗДАТЬ КОМНАТУ UDP</text>
   <text key="Best with Radmin VPN or LAN. Share your IP:port with your partner.">Лучше всего работает с Radmin VPN или в локальной сети. Передайте напарнику IP:port.</text>
+  <text key="Best with Radmin VPN or LAN. Share the full room code with your partner.">Лучше всего работает через Radmin VPN или локальную сеть. Передайте напарнику полный код комнаты.</text>
   <text key="HOST  Steam  P2P  Lobby">СОЗДАТЬ  Steam  P2P  лобби</text>
   <text key="Invite friends directly through Steam. Requires Steam running.">Приглашайте друзей прямо через Steam. Требуется запущенный Steam.</text>
   <!-- Join tab -->
@@ -58,6 +63,7 @@
   <text key="Paste from Clipboard">Вставить из буфера</text>
   <text key="Pasted from clipboard">Вставлено из буфера обмена</text>
   <text key="RECENT">НЕДАВНИЕ</text>
+  <text key="Room Code">Код комнаты</text>
   <text key="OR ENTER AN ADDRESS">ИЛИ ВВЕДИТЕ АДРЕС</text>
   <text key="Clear History">Очистить историю</text>
   <text key="History cleared">История очищена</text>
@@ -142,6 +148,11 @@
   <text key="Steam transport not available. Ensure Steam is running.">Steam-транспорт недоступен. Убедитесь, что Steam запущен.</text>
   <text key="Steam is offline. Start Steam and try again.">Steam не в сети. Запустите Steam и повторите попытку.</text>
   <text key="Steam lobby created — use Invite Friends">Лобби Steam создано — используйте «Пригласить друзей»</text>
+  <text key="Creating Steam lobby...">Создание лобби Steam...</text>
+  <text key="Resolving host address...">Поиск адреса хоста...</text>
+  <text key="Resolving {0}...">Поиск {0}...</text>
+  <text key="Connection cancelled">Подключение отменено</text>
+  <text key="UDP room is ready.">UDP-комната готова.</text>
   <text key="Steam host failed: {0}">Не удалось создать Steam-лобби: {0}</text>
   <text key="Please enter an IP:port or Room Code">Введите IP:port или код комнаты</text>
   <text key="Connecting to {0}...">Подключение к {0}...</text>
@@ -165,6 +176,7 @@
   <text key="Reconnecting (attempt {0})...">Переподключение (попытка {0})...</text>
   <!-- Diagnostics overlay -->
   <text key="Network Diagnostics [F11]">Диагностика сети [F11]</text>
+  <text key="Network Diagnostics [{0}]">Диагностика сети [{0}]</text>
   <text key="Ping">Пинг</text>
   <text key="Loss">Потери</text>
   <text key="BW">Трафик</text>

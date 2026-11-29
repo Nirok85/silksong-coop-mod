@@ -1,10 +1,12 @@
 using System;
+using System.Collections.Generic;
 using SilksongCoop.Mod.State;
 using SilksongCoop.Core.Events;
 using SilksongCoop.Core.Networking;
 using SilksongCoop.Core.Protocol;
 using SilksongCoop.Core.Protocol.Packets;
 using SilksongCoop.Core.State;
+using UnityEngine;
 
 namespace SilksongCoop.Mod.Services
 {
@@ -13,10 +15,22 @@ namespace SilksongCoop.Mod.Services
     /// </summary>
     public class InventorySyncManager : ISyncOrchestrator, IDisposable
     {
+        private const int MaxUnlocksPerPump = 64;
+        private const int MaxPendingUnlocksPerPeer = 4096;
+        private const float RetryIntervalSeconds = 0.25f;
+
         private readonly ISessionService _sessionService;
         private readonly ITransportService _transportService;
         private readonly IInventoryGameplayActions _gameplay;
         private readonly IInventorySyncService _inventorySync;
+        private readonly Dictionary<NetworkPeerId, PendingUnlocks> _pending = new();
+
+        private sealed class PendingUnlocks
+        {
+            public readonly Queue<ItemUnlockPacket> Packets = new();
+            public readonly HashSet<Guid> Transactions = new();
+            public float RetryAt;
+        }
 
         public INetworkDiagnostics? Diagnostics { get; set; }
 
@@ -27,49 +41,134 @@ namespace SilksongCoop.Mod.Services
             _gameplay = gameplay;
             _inventorySync = inventorySync;
 
-            _inventorySync.OnOutgoingPeerItemUnlockPacket += OnOutgoingPeerItemUnlock;
-
             // Fires for unlocks received from the partner and must be applied locally.
-            if (_inventorySync is InventorySyncService concrete) concrete.RemoteItemApplier = _gameplay.TryApplyRemoteItemUnlock;
-            else _inventorySync.OnRemoteItemUnlocked += OnRemoteItemUnlocked;
+            if (_inventorySync is InventorySyncService concrete)
+            {
+                concrete.RemoteItemResultApplier = _gameplay.ApplyRemoteItemUnlockWithResult;
+                concrete.OutgoingItemUnlockSender = TrySendOrQueueOutgoingPeerItemUnlock;
+            }
+            else
+            {
+                _inventorySync.OnOutgoingPeerItemUnlockPacket += OnOutgoingPeerItemUnlock;
+                _inventorySync.OnRemoteItemUnlocked += OnRemoteItemUnlocked;
+            }
         }
 
         public void Dispose()
         {
-            _inventorySync.OnOutgoingPeerItemUnlockPacket -= OnOutgoingPeerItemUnlock;
-            if (_inventorySync is InventorySyncService concrete) concrete.RemoteItemApplier = null;
-            _inventorySync.OnRemoteItemUnlocked -= OnRemoteItemUnlocked;
+            if (_inventorySync is InventorySyncService concrete)
+            {
+                concrete.RemoteItemResultApplier = null;
+                concrete.OutgoingItemUnlockSender = null;
+            }
+            else
+            {
+                _inventorySync.OnOutgoingPeerItemUnlockPacket -= OnOutgoingPeerItemUnlock;
+                _inventorySync.OnRemoteItemUnlocked -= OnRemoteItemUnlocked;
+            }
+            _pending.Clear();
         }
 
         private void OnRemoteItemUnlocked(string itemId, ItemCategory category)
             => _gameplay.ApplyRemoteItemUnlock(itemId, category);
 
         public void Initialize() { }
-        public void Update() { }
-        public void OnSessionStarted(bool isHost) { }
-        public void OnSessionEnded() { }
+        public void OnSessionStarted(bool isHost) => _pending.Clear();
+        public void OnSessionEnded() => _pending.Clear();
+        public void RemovePeer(NetworkPeerId peer) => _pending.Remove(peer);
 
-        private void OnOutgoingPeerItemUnlock(NetworkPeerId? targetPeer, ItemUnlockPacket packet)
+        public void Update()
         {
-            if (RemoteApplyScope.IsActive) return;
             var transport = _transportService.ActiveTransport;
             var session = _sessionService.SessionState;
             if (transport == null || session?.IsConnected != true) return;
 
+            var peers = session.RemotePeerIds;
+            for (int i = 0; i < peers.Count; i++)
+                PumpPeer(transport, peers[i]);
+        }
+
+        private void OnOutgoingPeerItemUnlock(NetworkPeerId? targetPeer, ItemUnlockPacket packet)
+            => TrySendOrQueueOutgoingPeerItemUnlock(targetPeer, packet);
+
+        private bool TrySendOrQueueOutgoingPeerItemUnlock(NetworkPeerId? targetPeer, ItemUnlockPacket packet)
+        {
+            if (RemoteApplyScope.IsActive) return true;
+            var transport = _transportService.ActiveTransport;
+            var session = _sessionService.SessionState;
+            if (transport == null || session?.IsConnected != true) return false;
+
             if (targetPeer.HasValue)
+                return SendOrEnqueue(transport, targetPeer.Value, packet);
+
+            var peers = session.RemotePeerIds;
+            if (peers == null || peers.Count == 0)
             {
+                return session.RemotePeerId.HasValue && SendOrEnqueue(transport, session.RemotePeerId.Value, packet);
+            }
+
+            bool accepted = true;
+            for (int i = 0; i < peers.Count; i++)
+                accepted &= SendOrEnqueue(transport, peers[i], packet);
+            return accepted;
+        }
+
+        private bool SendOrEnqueue(INetworkTransport transport, NetworkPeerId peer, ItemUnlockPacket packet)
+        {
+            if (_pending.TryGetValue(peer, out var pending) && pending.Packets.Count > 0)
+            {
+                // Local discovery is a one-time event. Keep it until this peer can accept it.
+                if (pending.Transactions.Contains(packet.TransactionId)) return true;
+                if (pending.Packets.Count >= MaxPendingUnlocksPerPeer)
+                {
+                    if (transport is Networking.SteamP2PTransport steam) steam.FailReliablePeer(peer);
+                    else _sessionService.Disconnect(DisconnectReason.ConnectionFailed);
+                    return false;
+                }
+                pending.Transactions.Add(packet.TransactionId);
+                pending.Packets.Enqueue(packet);
+                return true;
+            }
+
+            if (PacketSender.SendTo(
+                transport, peer, packet, DeliveryMethod.ReliableOrdered, NetworkChannels.Currency,
+                512, Diagnostics, "[InventorySyncManager]"))
+            {
+                _inventorySync.MarkItemKnownByPeer(peer, packet.ItemId);
+                return true;
+            }
+
+            SilksongCoopPlugin.LogWarn($"[InventorySyncManager] Transport refused item unlock '{packet.ItemId}' to peer {peer.Value}; queued for retry.");
+            if (pending == null)
+                _pending[peer] = pending = new PendingUnlocks();
+
+            pending.Packets.Enqueue(packet);
+            pending.Transactions.Add(packet.TransactionId);
+            pending.RetryAt = Time.unscaledTime + RetryIntervalSeconds;
+            return true;
+        }
+
+        private void PumpPeer(INetworkTransport transport, NetworkPeerId peer)
+        {
+            if (!_pending.TryGetValue(peer, out var pending) || Time.unscaledTime < pending.RetryAt) return;
+
+            for (int i = 0; i < MaxUnlocksPerPump && pending.Packets.Count > 0; i++)
+            {
+                var packet = pending.Packets.Peek();
                 if (!PacketSender.SendTo(
-                    transport, targetPeer.Value, packet, DeliveryMethod.ReliableOrdered, NetworkChannels.Currency,
+                    transport, peer, packet, DeliveryMethod.ReliableOrdered, NetworkChannels.Currency,
                     512, Diagnostics, "[InventorySyncManager]"))
-                    SilksongCoopPlugin.LogWarn($"[InventorySyncManager] Transport refused item unlock to peer {targetPeer.Value}.");
+                {
+                    pending.RetryAt = Time.unscaledTime + RetryIntervalSeconds;
+                    return;
+                }
+
+                pending.Packets.Dequeue();
+                pending.Transactions.Remove(packet.TransactionId);
+                _inventorySync.MarkItemKnownByPeer(peer, packet.ItemId);
             }
-            else
-            {
-                if (!PacketSender.SendToAll(
-                    transport, packet, DeliveryMethod.ReliableOrdered, NetworkChannels.Currency,
-                    512, Diagnostics, "[InventorySyncManager]"))
-                    SilksongCoopPlugin.LogWarn("[InventorySyncManager] Transport refused an item unlock broadcast.");
-            }
+
+            if (pending.Packets.Count == 0) _pending.Remove(peer);
         }
     }
 }

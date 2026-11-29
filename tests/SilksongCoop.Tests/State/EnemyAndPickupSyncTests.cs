@@ -93,6 +93,7 @@ namespace SilksongCoop.Tests
             {
                 Header = new PacketHeader(PacketType.WorldEvent, 4, 9, 42),
                 ObjectKey = 987654321,
+                OriginScene = "Room_From",
                 EventType = WorldEventType.GateOpened,
                 PositionX = 10f,
                 PositionY = 20f,
@@ -108,6 +109,12 @@ namespace SilksongCoop.Tests
             var roundtrip = WorldEventPacket.Deserialize(ref reader);
 
             Assert.Equal(original.ObjectKey, roundtrip.ObjectKey);
+            Assert.Equal(original.OriginScene, roundtrip.OriginScene);
+            Assert.True(PacketValidator.ValidateWorldEvent(roundtrip));
+            Assert.False(roundtrip.TargetsScene("Room_With_Another_Gate_At_10_20"));
+            Assert.True(roundtrip.TargetsScene(original.OriginScene));
+            roundtrip.OriginScene = string.Empty;
+            Assert.False(PacketValidator.ValidateWorldEvent(roundtrip));
             Assert.Equal(original.EventType, roundtrip.EventType);
             Assert.Equal(original.PositionX, roundtrip.PositionX);
             Assert.Equal(original.PositionY, roundtrip.PositionY);

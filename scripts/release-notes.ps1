@@ -23,7 +23,7 @@ if (-not (Test-Path -LiteralPath $ChangelogPath)) {
     throw "CHANGELOG not found: $ChangelogPath"
 }
 
-$lines = Get-Content -LiteralPath $ChangelogPath -Encoding UTF8
+$lines = @(Get-Content -LiteralPath $ChangelogPath -Encoding UTF8)
 $escaped = [regex]::Escape($Version)
 $start = -1
 $end = $lines.Count
@@ -41,6 +41,10 @@ for ($i = 0; $i -lt $lines.Count; $i++) {
 
 if ($start -lt 0) {
     throw "CHANGELOG.md has no section for version $Version"
+}
+
+if ($start -ge $end) {
+    throw "CHANGELOG section for $Version is empty"
 }
 
 $body = $lines[$start..($end - 1)]

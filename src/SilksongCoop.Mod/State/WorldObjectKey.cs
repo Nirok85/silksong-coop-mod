@@ -17,15 +17,15 @@ namespace SilksongCoop.Mod.State
     public static class WorldObjectKey
     {
         /// <summary>
-        /// Cached key plus the allocation-free hierarchy fingerprint it was computed from.
-        /// Names are only read while recomputing; a hit compares transform references,
-        /// sibling indices and the scene handle.
+        /// Cached key plus the hierarchy fingerprint it was computed from.
+        /// A hit compares transform references, sibling indices, object names and the scene handle.
         /// </summary>
         private sealed class CachedKey
         {
             public ulong Key;
             public Transform[] Chain = Array.Empty<Transform>();
             public int[] SiblingIndices = Array.Empty<int>();
+            public string[] Names = Array.Empty<string>();
             public int SceneHandle = -1;
         }
 
@@ -156,7 +156,8 @@ namespace SilksongCoop.Mod.State
             {
                 if (index >= cached.Chain.Length ||
                     cached.Chain[index] != current ||
-                    cached.SiblingIndices[index] != current.GetSiblingIndex())
+                    cached.SiblingIndices[index] != current.GetSiblingIndex() ||
+                    !string.Equals(cached.Names[index], current.name, StringComparison.Ordinal))
                 {
                     return false;
                 }
@@ -176,17 +177,20 @@ namespace SilksongCoop.Mod.State
 
             var chain = new Transform[depth];
             var siblings = new int[depth];
+            var names = new string[depth];
             int index = 0;
             for (var current = transform; current != null; current = current.parent)
             {
                 chain[index] = current;
                 siblings[index] = current.GetSiblingIndex();
+                names[index] = current.name;
                 index++;
             }
 
             cached.Key = key;
             cached.Chain = chain;
             cached.SiblingIndices = siblings;
+            cached.Names = names;
             cached.SceneHandle = transform.gameObject.scene.handle;
         }
 

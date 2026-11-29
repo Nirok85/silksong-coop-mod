@@ -32,15 +32,15 @@ Silksong Co-op is a **trust-based peer-to-peer** cooperative mod without dedicat
 
 ## Transport Security
 
-- **Handshake authentication:** Direct UDP sessions use an HMAC-SHA256 challenge-response exchange keyed by the room code's pre-shared secret.
-- **Post-handshake encryption:** Authenticated UDP sessions enforce directional 128-bit MACs and packet sequence replay protection.
-- **Steam P2P:** Relies on Steam's authenticated transport and end-to-end P2P channels.
+- UDP sessions hosted with a full room code use HMAC-SHA256 challenge-response keyed by the code's pre-shared secret.
+- After authentication, UDP uses directional 128-bit MACs for packet integrity and sequence checks against replays. Payloads remain readable on the network.
+- Steam P2P relies on Steamworks for peer identity and transport.
 
 ### Room Code Hygiene
 - **Use room codes with secrets:** Prefer full room codes (`SK-XXXX-XXXX-XXXX-YYYY-YYYY-YYYY-YYYY` containing an 80-bit pre-shared secret). Legacy address-only codes lack cryptographic authentication.
 - **Keep codes private:** Do not share room codes on public livestreams, public Discord channels, or screenshots.
 - **Avoid direct IP joins:** Joining via raw IP without a room code bypasses authentication barriers.
-- **Firewall and port forwarding:** When hosting over UDP, only forward port `7777/UDP` on networks where you accept incoming peer traffic.
+- **Firewall and port forwarding:** Allow the configured host port, `7777/UDP` by default, on networks where you accept incoming peer traffic.
 
 ## Reporting a Vulnerability
 

@@ -7,6 +7,7 @@ using SilksongCoop.Core.Networking;
 using SilksongCoop.Core.Protocol;
 using SilksongCoop.Core.Protocol.Packets;
 using SilksongCoop.Core.State;
+using SilksongCoop.Mod.Networking;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -15,6 +16,39 @@ namespace SilksongCoop.Mod.State
     public partial class EnemySyncController
     {
         #region World events
+
+        private const int MaxWorldReplayEvents = 1024;
+        private const int MaxPersistentReplayStates = 2048;
+
+        private sealed class WorldReplay
+        {
+            public readonly Queue<(bool IsPersistent, ulong Key)> Order = new();
+            public readonly Dictionary<(bool, ulong), ReplayItem> Items = new();
+            public float NextSendTime;
+
+            public void Enqueue(ReplayItem item)
+            {
+                var key = (item.IsPersistent, item.IsPersistent ? item.Persistent.ItemKey : item.World.ObjectKey);
+                if (!Items.ContainsKey(key)) Order.Enqueue(key);
+                Items[key] = item;
+            }
+
+            public void Clear()
+            {
+                Order.Clear();
+                Items.Clear();
+                NextSendTime = 0f;
+            }
+        }
+
+        internal bool HasPendingWorldReplay(NetworkPeerId peer) => _peerWorldReplays.ContainsKey(peer);
+        internal float GetWorldReplayProgressAt(NetworkPeerId peer) =>
+            _peerWorldProgressAt.TryGetValue(peer, out float progress) ? progress : 0f;
+        internal void RemoveWorldReplay(NetworkPeerId peer)
+        {
+            _peerWorldReplays.Remove(peer);
+            _peerWorldProgressAt.Remove(peer);
+        }
 
         /// <summary>
         /// Broadcasts a permanent world change (breakable wall / opened gate).
@@ -32,6 +66,7 @@ namespace SilksongCoop.Mod.State
             {
                 Header = new PacketHeader(PacketType.WorldEvent, WorldChannel, ++_packetSequence, NetworkClock.NowMs),
                 ObjectKey = key,
+                OriginScene = transform.gameObject.scene.name,
                 EventType = eventType,
                 PositionX = transform.position.x,
                 PositionY = transform.position.y,
@@ -42,9 +77,7 @@ namespace SilksongCoop.Mod.State
             // Register even before a peer connects so a later client is caught up.
             RecordWorldEventForReplay(packet);
 
-            if (_plugin?.SessionState?.IsConnected != true) return;
-
-            SendWorldPacket(packet);
+            SendLiveWorldChange(new ReplayItem { World = packet });
         }
 
         /// <summary>
@@ -58,7 +91,7 @@ namespace SilksongCoop.Mod.State
 
             if (!_worldEvents.ContainsKey(packet.ObjectKey))
             {
-                while (_worldEvents.Count >= 1024 && _worldEventOrder.Count > 0)
+                while (_worldEvents.Count >= MaxWorldReplayEvents && _worldEventOrder.Count > 0)
                 {
                     ulong oldest = _worldEventOrder.Dequeue();
                     if (_worldEvents.Remove(oldest)) break;
@@ -73,21 +106,48 @@ namespace SilksongCoop.Mod.State
         /// gradually by <see cref="PumpWorldReplay"/> so a late joiner can never overflow
         /// the sender's reliable window.
         /// </summary>
-        private void QueueWorldReplay()
+        private void QueueWorldReplay(WorldReplay replay)
         {
-            _replayQueue.Clear();
+            replay.Clear();
 
             foreach (var stored in _worldEvents.Values)
             {
-                _replayQueue.Enqueue(new ReplayItem { IsPersistent = false, World = stored });
+                replay.Enqueue(new ReplayItem { IsPersistent = false, World = stored });
             }
 
             foreach (var stored in _persistentStates.Values)
             {
-                _replayQueue.Enqueue(new ReplayItem { IsPersistent = true, Persistent = stored });
+                replay.Enqueue(new ReplayItem { IsPersistent = true, Persistent = stored });
             }
+        }
 
-            _nextReplaySendTime = 0f;
+        private void SendLiveWorldChange(ReplayItem item)
+        {
+            var session = _plugin?.SessionState;
+            if (session?.IsConnected != true || !session.IsHost) return;
+
+            foreach (var peer in session.RemotePeerIds)
+            {
+                if (!_peerWorldReplays.TryGetValue(peer, out var replay))
+                {
+                    bool sent = item.IsPersistent ? SendPersistentPacket(item.Persistent, peer) : SendWorldPacket(item.World, peer);
+                    if (sent) continue;
+                    _peerWorldReplays[peer] = replay = new WorldReplay { NextSendTime = Time.unscaledTime + 0.05f };
+                }
+
+                var key = (item.IsPersistent, item.IsPersistent ? item.Persistent.ItemKey : item.World.ObjectKey);
+                if (replay.Items.Count >= MaxWorldReplayEvents + MaxPersistentReplayStates && !replay.Items.ContainsKey(key))
+                {
+                    if (_plugin?.ActiveTransport is SteamP2PTransport steam) steam.FailReliablePeer(peer);
+                    else
+                    {
+                        _plugin?.DisconnectFromSession(DisconnectReason.ConnectionFailed);
+                        return;
+                    }
+                    continue;
+                }
+                replay.Enqueue(item);
+            }
         }
 
         /// <summary>
@@ -95,27 +155,32 @@ namespace SilksongCoop.Mod.State
         /// still has many unacknowledged reliable packets. This keeps the stream contiguous
         /// (the transport drops new reliable packets once its 512-packet window is full).
         /// </summary>
-        private void PumpWorldReplay()
+        private void PumpWorldReplay(WorldReplay replay, NetworkPeerId? target = null)
         {
-            if (_replayQueue.Count == 0) return;
-            if (Time.unscaledTime < _nextReplaySendTime) return;
+            if (replay.Items.Count == 0) return;
+            if (Time.unscaledTime < replay.NextSendTime) return;
 
             var transport = _plugin?.ActiveTransport;
             if (transport == null) return;
 
-            if (transport.ReliableBacklogCount >= ReplayBacklogThreshold)
+            int Backlog() => target.HasValue && transport is SteamP2PTransport steam
+                ? steam.GetReliableBacklog(target.Value)
+                : transport.ReliableBacklogCount;
+
+            if (Backlog() >= ReplayBacklogThreshold)
             {
-                _nextReplaySendTime = Time.unscaledTime + 0.05f;
+                replay.NextSendTime = Time.unscaledTime + 0.05f;
                 return;
             }
 
-            for (int i = 0; i < ReplayBatchSize && _replayQueue.Count > 0; i++)
+            for (int i = 0; i < ReplayBatchSize && replay.Items.Count > 0; i++)
             {
                 // Peek, then dequeue only after the transport accepted the packet. A refused
                 // send previously lost the item for this replay pass; pausing keeps it for
                 // the next pump (and _worldReplayPending still re-queues everything after a
                 // reconnect or a detected reliable drop).
-                var item = _replayQueue.Peek();
+                var key = replay.Order.Peek();
+                var item = replay.Items[key];
                 bool sent;
                 if (item.IsPersistent)
                 {
@@ -128,7 +193,7 @@ namespace SilksongCoop.Mod.State
                         Value = stored.Value,
                         StateRevision = stored.StateRevision,
                         OriginPeerId = stored.OriginPeerId
-                    });
+                    }, target);
                 }
                 else
                 {
@@ -137,45 +202,48 @@ namespace SilksongCoop.Mod.State
                     {
                         Header = new PacketHeader(PacketType.WorldEvent, WorldChannel, ++_packetSequence, NetworkClock.NowMs),
                         ObjectKey = stored.ObjectKey,
+                        OriginScene = stored.OriginScene,
                         EventType = stored.EventType,
                         PositionX = stored.PositionX,
                         PositionY = stored.PositionY,
                         StateRevision = stored.StateRevision,
                         OriginPeerId = stored.OriginPeerId
-                    });
+                    }, target);
                 }
 
                 if (!sent)
                 {
                     // Backpressure or a refused send: retry this batch shortly instead of
                     // advancing past unsent state.
-                    _nextReplaySendTime = Time.unscaledTime + 0.05f;
-                    break;
+                    replay.NextSendTime = Time.unscaledTime + 0.05f;
+                    return;
                 }
-                _replayQueue.Dequeue();
+                replay.Order.Dequeue();
+                replay.Items.Remove(key);
+                if (target.HasValue) _peerWorldProgressAt[target.Value] = Time.unscaledTime;
 
-                if (transport.ReliableBacklogCount >= ReplayBacklogThreshold)
+                if (Backlog() >= ReplayBacklogThreshold)
                     break;
             }
 
             // ~16 packets every 20 ms: fast enough for a late join, slow enough that the
             // receiver's rate limiter and the sender's retransmit window are not flooded.
-            _nextReplaySendTime = Time.unscaledTime + 0.02f;
+            replay.NextSendTime = Time.unscaledTime + 0.02f;
         }
 
         /// <summary>True when the transport accepted the packet for delivery.</summary>
-        private bool SendWorldPacket(WorldEventPacket packet)
+        private bool SendWorldPacket(WorldEventPacket packet, NetworkPeerId? target = null)
         {
             var transport = _plugin?.ActiveTransport;
             if (transport == null || !transport.IsHost || packet.OriginPeerId != _revisionOrigin) return false;
             packet.OriginPeerId = transport.LocalPeerId.Value;
 
-            byte[] buffer = ArrayPool<byte>.Shared.Rent(64);
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(512);
             try
             {
                 var writer = new PacketWriter(buffer);
                 packet.Serialize(ref writer);
-                return SendBuffer(buffer, writer.Position);
+                return SendBuffer(buffer, writer.Position, target: target);
             }
             catch (Exception ex)
             {
@@ -193,11 +261,7 @@ namespace SilksongCoop.Mod.State
         /// is not loaded right now, the event is cached and retried after the next transition.
         /// </summary>
         /// <param name="packet">World event to apply.</param>
-        /// <param name="sender">
-        /// Peer that sent the event. Position-based matching is only allowed while that peer
-        /// is confirmed to be in the local scene.
-        /// </param>
-        public void ApplyRemoteWorldEvent(WorldEventPacket packet, NetworkPeerId sender)
+        public void ApplyRemoteWorldEvent(WorldEventPacket packet)
         {
             if (RemoteApplyScope.IsActive) return;
             if (packet.ObjectKey == 0 || packet.OriginPeerId == _revisionOrigin) return;
@@ -207,10 +271,9 @@ namespace SilksongCoop.Mod.State
             if (_appliedWorldRevisions.IsStale(packet.ObjectKey, packet.StateRevision, packet.OriginPeerId))
                 return;
 
-            bool allowProximity = IsSenderInLocalScene(sender);
-            if (!TryApplyWorldEvent(packet, allowProximity))
+            if (!TryApplyWorldEvent(packet))
             {
-                CachePendingWorldEvent(packet, sender);
+                CachePendingWorldEvent(packet);
             }
             else
             {
@@ -218,8 +281,10 @@ namespace SilksongCoop.Mod.State
             }
         }
 
-        private bool TryApplyWorldEvent(WorldEventPacket packet, bool allowProximity)
+        private bool TryApplyWorldEvent(WorldEventPacket packet)
         {
+            if (!packet.TargetsScene(SceneManager.GetActiveScene().name)) return false;
+
             try
             {
                 EnsureWorldIndexes();
@@ -235,7 +300,7 @@ namespace SilksongCoop.Mod.State
                                 // Index miss: preserve the full exact-key/proximity/ambiguity
                                 // behavior by checking current scene objects.
                                 breakable = FindObjectByKey<Breakable>(
-                                    packet.ObjectKey, packet.PositionX, packet.PositionY, allowProximity);
+                                    packet.ObjectKey, packet.PositionX, packet.PositionY);
                             }
                             if (breakable == null) return false;
                             breakable.BreakSelf();
@@ -246,7 +311,7 @@ namespace SilksongCoop.Mod.State
                             if (gate == null)
                             {
                                 gate = FindObjectByKey<Gate>(
-                                    packet.ObjectKey, packet.PositionX, packet.PositionY, allowProximity);
+                                    packet.ObjectKey, packet.PositionX, packet.PositionY);
                             }
                             if (gate == null) return false;
                             gate.Open();
@@ -264,22 +329,19 @@ namespace SilksongCoop.Mod.State
             }
         }
 
-        private void CachePendingWorldEvent(WorldEventPacket packet, NetworkPeerId sender)
+        private void CachePendingWorldEvent(WorldEventPacket packet)
         {
             if (!_pendingWorldEvents.ContainsKey(packet.ObjectKey))
             {
                 while (_pendingWorldEvents.Count >= MaxPendingWorldEvents &&
                        _pendingWorldEventOrder.Count > 0)
                 {
-                    ulong oldest = _pendingWorldEventOrder.Dequeue();
-                    if (_pendingWorldEvents.Remove(oldest))
-                    {
-                        _pendingWorldEventSenders.Remove(oldest);
-                        break;
-                    }
+                    ulong oldest = _pendingWorldEventOrder.First!.Value;
+                    _pendingWorldEventOrder.RemoveFirst();
+                    if (_pendingWorldEvents.Remove(oldest)) break;
                 }
 
-                _pendingWorldEventOrder.Enqueue(packet.ObjectKey);
+                _pendingWorldEventOrder.AddLast(packet.ObjectKey);
             }
 
             // Later events for the same object supersede earlier ones, but only if their
@@ -291,9 +353,8 @@ namespace SilksongCoop.Mod.State
                 RevisionLedger.IsNewer(packet.StateRevision, cached.StateRevision))
             {
                 _pendingWorldEvents[packet.ObjectKey] = packet;
-                _pendingWorldEventSenders[packet.ObjectKey] = sender;
             }
-            _pendingWorldRetryAt = Time.unscaledTime + 0.25f;
+            _pendingWorldRetryAt = Math.Min(_pendingWorldRetryAt, Time.unscaledTime + 0.25f);
         }
 
         private void PumpPendingWorldEvents()
@@ -315,12 +376,7 @@ namespace SilksongCoop.Mod.State
                     continue;
                 }
 
-                // A cached event belongs to a scene that was not loaded when it arrived.
-                // Once the scene is loaded the sender may or may not be there; only allow
-                // the proximity fallback when presence can actually be proven.
-                bool allowProximity = _pendingWorldEventSenders.TryGetValue(pair.Key, out var sender) &&
-                                      IsSenderInLocalScene(sender);
-                if (!TryApplyWorldEvent(pair.Value, allowProximity)) continue;
+                if (!TryApplyWorldEvent(pair.Value)) continue;
                 _appliedWorldRevisions.Record(pair.Key, pair.Value.StateRevision, pair.Value.OriginPeerId);
                 (applied ??= new List<ulong>()).Add(pair.Key);
             }
@@ -330,7 +386,7 @@ namespace SilksongCoop.Mod.State
                 for (int i = 0; i < stale.Count; i++)
                 {
                     _pendingWorldEvents.Remove(stale[i]);
-                    _pendingWorldEventSenders.Remove(stale[i]);
+                    _pendingWorldEventOrder.Remove(stale[i]);
                 }
             }
 
@@ -341,7 +397,7 @@ namespace SilksongCoop.Mod.State
                     for (int i = 0; i < applied.Count; i++)
                     {
                         _pendingWorldEvents.Remove(applied[i]);
-                        _pendingWorldEventSenders.Remove(applied[i]);
+                        _pendingWorldEventOrder.Remove(applied[i]);
                     }
                 }
 
@@ -354,11 +410,6 @@ namespace SilksongCoop.Mod.State
                 _pendingWorldRetryAt = Time.unscaledTime + 5f;
             }
 
-            while (_pendingWorldEventOrder.Count > 0 &&
-                   !_pendingWorldEvents.ContainsKey(_pendingWorldEventOrder.Peek()))
-            {
-                _pendingWorldEventOrder.Dequeue();
-            }
         }
 
         /// <summary>
@@ -388,9 +439,7 @@ namespace SilksongCoop.Mod.State
 
             RecordPersistentStateForReplay(packet);
 
-            if (_plugin?.SessionState?.IsConnected != true) return;
-
-            SendPersistentPacket(packet);
+            SendLiveWorldChange(new ReplayItem { IsPersistent = true, Persistent = packet });
         }
 
         /// <summary>
@@ -403,7 +452,7 @@ namespace SilksongCoop.Mod.State
 
             if (!_persistentStates.ContainsKey(packet.ItemKey))
             {
-                while (_persistentStates.Count >= 2048 && _persistentStateOrder.Count > 0)
+                while (_persistentStates.Count >= MaxPersistentReplayStates && _persistentStateOrder.Count > 0)
                 {
                     ulong oldest = _persistentStateOrder.Dequeue();
                     if (_persistentStates.Remove(oldest))
@@ -472,7 +521,7 @@ namespace SilksongCoop.Mod.State
             {
                 if (packet.ValueType == PersistentValueType.Bool)
                 {
-                    if (_boolItems == null || !_boolItems.TryGetValue(packet.ItemKey, out var item) || item == null)
+                    if (_boolItems == null || !_boolItems.TryGetValue(packet.ItemKey, out var item) || item == null || !item.HasLoadedValue)
                         return false;
 
                     bool value = packet.Value != 0;
@@ -496,7 +545,7 @@ namespace SilksongCoop.Mod.State
 
                 if (packet.ValueType == PersistentValueType.Int)
                 {
-                    if (_intItems == null || !_intItems.TryGetValue(packet.ItemKey, out var item) || item == null)
+                    if (_intItems == null || !_intItems.TryGetValue(packet.ItemKey, out var item) || item == null || !item.HasLoadedValue)
                         return false;
 
                     if (item.GetCurrentValue() == packet.Value)
@@ -531,11 +580,12 @@ namespace SilksongCoop.Mod.State
                 while (_pendingPersistentStates.Count >= MaxPendingPersistentStates &&
                        _pendingPersistentOrder.Count > 0)
                 {
-                    ulong oldest = _pendingPersistentOrder.Dequeue();
+                    ulong oldest = _pendingPersistentOrder.First!.Value;
+                    _pendingPersistentOrder.RemoveFirst();
                     if (_pendingPersistentStates.Remove(oldest)) break;
                 }
 
-                _pendingPersistentOrder.Enqueue(packet.ItemKey);
+                _pendingPersistentOrder.AddLast(packet.ItemKey);
             }
 
             // Same rule as world events: revisions are only comparable within one origin,
@@ -547,7 +597,7 @@ namespace SilksongCoop.Mod.State
             {
                 _pendingPersistentStates[packet.ItemKey] = packet;
             }
-            _pendingPersistentRetryAt = Time.unscaledTime + 0.25f;
+            _pendingPersistentRetryAt = Math.Min(_pendingPersistentRetryAt, Time.unscaledTime + 0.25f);
         }
 
         /// <summary>
@@ -627,7 +677,10 @@ namespace SilksongCoop.Mod.State
             if (stale != null)
             {
                 for (int i = 0; i < stale.Count; i++)
+                {
                     _pendingPersistentStates.Remove(stale[i]);
+                    _pendingPersistentOrder.Remove(stale[i]);
+                }
             }
 
             if (applied != null || stale != null)
@@ -635,7 +688,10 @@ namespace SilksongCoop.Mod.State
                 if (applied != null)
                 {
                     for (int i = 0; i < applied.Count; i++)
+                    {
                         _pendingPersistentStates.Remove(applied[i]);
+                        _pendingPersistentOrder.Remove(applied[i]);
+                    }
                 }
 
                 _pendingPersistentRetryAt = Time.unscaledTime + 0.5f;
@@ -652,11 +708,6 @@ namespace SilksongCoop.Mod.State
                     _pendingPersistentRetryAt = Time.unscaledTime + 5f;
             }
 
-            while (_pendingPersistentOrder.Count > 0 &&
-                   !_pendingPersistentStates.ContainsKey(_pendingPersistentOrder.Peek()))
-            {
-                _pendingPersistentOrder.Dequeue();
-            }
         }
 
         /// <summary>
@@ -732,7 +783,7 @@ namespace SilksongCoop.Mod.State
         }
 
         /// <summary>True when the transport accepted the packet for delivery.</summary>
-        private bool SendPersistentPacket(PersistentStatePacket packet)
+        private bool SendPersistentPacket(PersistentStatePacket packet, NetworkPeerId? target = null)
         {
             var transport = _plugin?.ActiveTransport;
             if (transport == null || !transport.IsHost || packet.OriginPeerId != _revisionOrigin) return false;
@@ -743,7 +794,7 @@ namespace SilksongCoop.Mod.State
             {
                 var writer = new PacketWriter(buffer);
                 packet.Serialize(ref writer);
-                return SendBuffer(buffer, writer.Position);
+                return SendBuffer(buffer, writer.Position, target: target);
             }
             catch (Exception ex)
             {
@@ -756,7 +807,7 @@ namespace SilksongCoop.Mod.State
             }
         }
 
-        private T? FindObjectByKey<T>(ulong key, float x, float y, bool allowProximity) where T : Component
+        private T? FindObjectByKey<T>(ulong key, float x, float y) where T : Component
         {
             var sceneHandle = SceneManager.GetActiveScene().handle;
             var objects = UnityEngine.Object.FindObjectsByType<T>(FindObjectsSortMode.None);
@@ -779,7 +830,7 @@ namespace SilksongCoop.Mod.State
 
             // A hierarchy change can move the path hash to a different object. The
             // receiving peer may only fall back to a unique position in the same scene.
-            return exact ?? (allowProximity && !ambiguousPosition ? nearby : null);
+            return exact ?? (ambiguousPosition ? null : nearby);
         }
 
         private static bool IsWorldPositionMatch(Component? component, int sceneHandle, float x, float y)

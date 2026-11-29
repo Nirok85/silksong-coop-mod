@@ -73,11 +73,11 @@ $changelog = Get-Content (Join-Path $root 'CHANGELOG.md') -Raw -Encoding UTF8
 Check ($changelog -match [regex]::Escape("## [$modVersion]")) "CHANGELOG.md has a [$modVersion] section"
 
 $readme = Get-Content (Join-Path $root 'README.md') -Raw -Encoding UTF8
-Check ($readme -match [regex]::Escape("Version-$modVersion")) "README.md badge mentions $modVersion"
+Check ($readme -match [regex]::Escape("**$modVersion**") -or $readme -match [regex]::Escape("Version-$modVersion")) "README.md documents $modVersion"
 Check ($readme -match [regex]::Escape("SilksongCoop_v$modVersion.zip")) "README.md install section mentions the release archive"
 
 $readmeRu = Get-Content (Join-Path $root 'README.ru.md') -Raw -Encoding UTF8
-Check ($readmeRu -match [regex]::Escape("Version-$modVersion")) "README.ru.md badge mentions $modVersion"
+Check ($readmeRu -match [regex]::Escape("**$modVersion**") -or $readmeRu -match [regex]::Escape("Version-$modVersion")) "README.ru.md documents $modVersion"
 Check ($readmeRu -match [regex]::Escape("SilksongCoop_v$modVersion.zip")) "README.ru.md install section mentions the release archive"
 
 $roadmap = Get-Content (Join-Path $root 'ROADMAP.md') -Raw -Encoding UTF8
@@ -85,6 +85,9 @@ Check ($roadmap -match [regex]::Escape("v$modVersion")) "ROADMAP.md mentions v$m
 
 Write-Host '==> Working tree' -ForegroundColor Cyan
 $status = & git -C $root status --porcelain
+if ($LASTEXITCODE -ne 0 -and -not $AllowDirty) {
+    throw "Cannot verify working tree: git status exited with $LASTEXITCODE"
+}
 if ($AllowDirty) {
     Write-Host '  [skip] dirty tree allowed (-AllowDirty)' -ForegroundColor Yellow
 }
@@ -200,7 +203,9 @@ foreach ($dll in @($modDll, $coreDll)) {
         continue
     }
     $product = (Get-Item $dll).VersionInfo.ProductVersion
-    Check ($product -like "$modVersion*") "$([System.IO.Path]::GetFileName($dll)) ProductVersion starts with $modVersion ($product)"
+    $isExpected = ($product -ceq $modVersion) -or
+        ($product -clike "$modVersion+*")
+    Check $isExpected "$([System.IO.Path]::GetFileName($dll)) ProductVersion matches $modVersion ($product)"
 }
 
 if ($failures.Count -gt 0) {

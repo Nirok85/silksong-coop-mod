@@ -271,7 +271,7 @@ namespace SilksongCoop.Core.State
         {
             lock (_stateLock)
             {
-                LocalHealth = Math.Min(SharedMaxHealth, newHealth);
+                LocalHealth = Math.Max(0, Math.Min(SharedMaxHealth > 0 ? SharedMaxHealth : int.MaxValue, newHealth));
             }
             BroadcastCurrentVitals();
         }

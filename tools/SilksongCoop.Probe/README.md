@@ -2,14 +2,15 @@
 
 Headless UDP client used to verify a real game host without a second player.
 
-It performs the same handshake as the mod, prints every packet type received, and
-sends a valid `VitalsSync` (7/9 HP, full silk) once per second. The game should show
-the partner HUD and report `Connected`.
+It performs the UDP transport handshake, counts received packet types and sends
+a `VitalsSync` packet (7/9 HP, 9/9 silk) once per second while connected.
+`CONNECTED` reports transport connection. Peer Ready requires the in-game
+catch-up exchange described in [protocol v14](../../docs/protocol-v14.md).
 
 ## Usage
 
 1. Start the game and open the co-op menu (F10).
-2. `HOST` -> `СОЗДАТЬ UDP`.
+2. Select **Host** → **HOST UDP (Room Code)**, or **СОЗДАТЬ КОМНАТУ UDP** in Russian.
 3. Copy the room code from the toast or the status tab.
 4. Run:
 
@@ -27,9 +28,12 @@ CONNECTED peer=1 name=Host
 SENT_VITALS hp=7/9 silk=9/9 tick=1
 ...
 FINAL connected=True rtt=16 loss=0
-RX VitalsSync = 1
-RX ItemUnlock = 3
 ```
+
+The exit code is `0` when the probe is still connected at the end and the
+transport accepted at least one vitals send, or `1` otherwise. `SENT_VITALS`
+reports local transport acceptance. The target and room code are omitted from
+the output. The game can send different packet types depending on its readiness.
 
 A direct `IP:port` target works only when the host did not require a room code.
 The probe does not simulate movement, combat, death or scene transitions; those

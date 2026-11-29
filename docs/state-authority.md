@@ -5,19 +5,19 @@ receiver resolves conflicts, and which failures are accepted by design. When cod
 and this document disagree, the code is wrong unless the document is updated in
 the same change.
 
-## Current released protocol v12 (mod v4.0.1)
+## Development protocol v14
 
 | State | Writer(s) | Receiver rule | Conflict resolution |
 |---|---|---|---|
 | Player transform | Each player writes their own | Field-validated (NaN/Infinity, world bounds, velocity cap) | Newer tick wins; interpolation smooths the rest |
 | Player death/revive | Each player writes their own lifecycle | `DeathLifecycleCoordinator` with epoch + event type; per-peer alive/position state when several peers are registered | One wipe advances the epoch once: a higher epoch adopted while still reloading is not incremented again by the local respawn; stale epochs are ignored; the nearest living peer is selected and re-validated (alive, connected, same scene) immediately before the revive; a fallback goes to the local bench with an explicit banner/toast; `PartnerReviveTrigger` is sent only after `ConfirmReviveAtPartner` |
 | Shared vitals (max HP, silk spools, needle) | Either peer | Monotonic upgrades only, applied under `RemoteApplyScope` | A higher value wins; a lower value never downgrades |
-| Currency | Either peer | Transaction GUID dedup + per-sender sequence, applied under `RemoteApplyScope` | Join snapshots seed the balance before the first transaction. Later updates apply transaction deltas. UDP queues currency packets in order while the reliable backlog is full. `PlayerData` is reconciled to the Core wallet after the queued change settles |
-| Inventory unlocks | Either peer | Idempotent per item key; counter pseudo-items (heart pieces, silk parts) are deduplicated by transaction GUID | First unlock wins; repeats are no-ops. Counter transaction GUIDs are retained for the whole session, because a counter value recurs across upgrade cycles and FIFO eviction would let a replay increment it twice |
+| Currency | Each peer writes their changes | Transaction GUID dedup + per-sender sequence, applied under `RemoteApplyScope` | The host seeds the initial balance and includes transaction watermarks. The sender retains unconfirmed deltas for same-save reconnect. `PlayerData` is reconciled to the Core wallet after the game processes queued changes. |
+| Inventory unlocks and fragments | Either peer | Validate unlock IDs before applying them. Item keys identify unlocks and fragment sources. Existing unidentified fragments are represented as a count. | Initial sends commit per peer after transport acceptance. The same-save inventory snapshot preserves an unlock's category and transaction GUID. Fragment progress is the maximum of the reported totals and the size of the union of identified acquisitions. |
 | Enemy/boss HP, deaths and phases | Attackers replicate hits; the host simulates its scene | `EnemySyncController` + `EnemySyncService`; a replicated hit re-emits `TookDamage`/`TOOK DAMAGE` without reapplying damage | Exact `scene + hierarchy` key; see the authority rules below (absolute host HP, additive client damage only without host authority, per-sender sequence dedup, damage proof for deferred kills) |
-| World events (breakables, gates) | Host | `WorldEventPacket` with `StateRevision`/`OriginPeerId` | Per-object **and per-origin** revision comparison in `RevisionLedger`; replay of stored events on join; queued stale revisions are discarded before applying |
+| World events (breakables, gates) | Host | `WorldEventPacket` with `OriginScene`, `StateRevision` and `OriginPeerId` | Each event applies only in its origin scene. `RevisionLedger` compares revisions per object and origin, including on replay. |
 | Persistent world values | Host | `PersistentStatePacket` keyed by scene + persistent id + type; `SaveState` hook plus a 1 Hz poll of `PersistentBoolItem`/`PersistentIntItem` | Same per-origin `RevisionLedger` rule; the retry queue re-checks staleness before `SaveState`; polling seeds initial scene state without broadcasting it |
-| Quest flags from NPC dialogue | Either peer | `QuestStatePacket` (0x56) after `NPCControlBase` dialogue plus a 1 Hz poll; only allowlisted `PlayerData` bool/int names | Diff of before/after snapshots; only changed values are sent and applied under `RemoteApplyScope`; batches are split by encoded size (at most 64 entries and 1,500 encoded bytes); a count above 64, a truncated body, or trailing bytes is rejected and counted as a rejected packet instead of being clamped |
+| Quest flags from NPC dialogue | Either peer | `QuestStatePacket` (0x56) after `NPCControlBase` dialogue plus a 1 Hz poll; only allowlisted `PlayerData` bool/int names | Authored changes are applied under `RemoteApplyScope` and retained for reconnecting to the loaded save. Batches are split by encoded size (at most 64 entries and 1,500 encoded bytes); a count above 64, a truncated body, or trailing bytes is rejected and counted as a rejected packet instead of being clamped |
 | Physical pickups | Either peer | Stable pickup key + one-time claim tracking | Both credit deduplication and local removal require an exact key match |
 
 ## What "authoritative" means here
@@ -149,7 +149,7 @@ These rules currently cover:
 
 ## Revision rules
 
-See [protocol v12](protocol-v12.md) for the current released wire contract. Mod v4.0.1 and v4.0.0 use v12. Older v3.3.9 beta releases used v11. Revision comparisons use modular arithmetic within the host stream.
+See [protocol v14](protocol-v14.md) for this branch and [protocol v12](protocol-v12.md) for releases v4.0.1 and v4.0.0. Older v3.3.9 beta releases used v11. Revision comparisons use modular arithmetic within the host stream.
 The wire origin must equal the authenticated host transport peer ID.
 Receivers discard replays of their own updates. Persistent-state replay uses
 header sequence `0` and preserves values last changed locally in the save.
@@ -172,8 +172,8 @@ header sequence `0` and preserves values last changed locally in the save.
   boundary (Steam lobbies are friends-only; UDP room codes should only be shared
   with people you trust). Set `[Gameplay] SyncQuestFlags = false` to disable it and
   back up saves before testing long sessions.
-- Reliable packets rejected by the UDP backlog are counted and trigger an
-  idempotent host replay / full quest snapshot after the backlog drains. A packet
+- Reliable packets rejected by the UDP backlog are counted and trigger
+  replay of registered world state and authored quest changes when space is available. A packet
   lost by the OS without a backlog drop is recovered only when a later snapshot,
   poll or replay covers that state.
 - A physical drop without a serialized persistent id can still be credited twice if

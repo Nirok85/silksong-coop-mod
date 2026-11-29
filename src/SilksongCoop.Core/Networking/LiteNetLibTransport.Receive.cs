@@ -15,39 +15,36 @@ namespace SilksongCoop.Core.Networking
         #region Incoming Packet Processing
 
         /// <summary>
-        /// Applies the pre-authentication rate limit per source endpoint. Returns false for
-        /// a malformed sender, or when that endpoint has spent its handshake budget.
+        /// Applies the pre-authentication handshake budgets per source address and globally.
         /// </summary>
         private bool IsPreAuthAllowed(EndPoint sender)
         {
             if (!(sender is IPEndPoint endpoint)) return false;
 
-            if (_preAuthLimiter.BucketCount > MaxPreAuthBuckets)
-                _preAuthLimiter.Clear();
-
-            ulong key = ComputeEndpointBucketKey(endpoint);
-            return _preAuthLimiter.TryConsume(new NetworkPeerId(key, "pre-auth"));
+            ulong key = ComputeAddressBucketKey(endpoint.Address) % MaxPreAuthBuckets;
+            return _preAuthLimiter.TryConsume(new NetworkPeerId(key, "pre-auth")) &&
+                   _preAuthGlobal.TryConsume(PreAuthGlobalBucket);
         }
 
         /// <summary>
-        /// FNV-1a hash over the address bytes and port, used only as a rate-limit bucket id.
-        /// A hash collision merely makes two endpoints share one handshake budget.
+        /// FNV-1a hash over the address bytes, used only as a rate-limit bucket id.
+        /// Addresses mapped to the same bucket share one handshake budget.
         /// </summary>
-        private static ulong ComputeEndpointBucketKey(IPEndPoint endpoint)
+        private static ulong ComputeAddressBucketKey(IPAddress address)
         {
             unchecked
             {
                 ulong hash = 14695981039346656037UL;
-                byte[] address = endpoint.Address.GetAddressBytes();
-                for (int i = 0; i < address.Length; i++)
+                Span<byte> bytes = stackalloc byte[16];
+                if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+                address.TryWriteBytes(bytes, out int length);
+                for (int i = 0; i < length; i++)
                 {
-                    hash ^= address[i];
+                    hash ^= bytes[i];
                     hash *= 1099511628211UL;
                 }
 
-                hash ^= (uint)endpoint.Port;
-                hash *= 1099511628211UL;
-                return hash == 0 ? 1UL : hash;
+                return hash;
             }
         }
 
@@ -634,45 +631,50 @@ namespace SilksongCoop.Core.Networking
         }
 
         /// <summary>
-        /// Tracks unreliable sequence gaps as a packet-loss estimate. Reliability is not
-        /// repaired for this delivery method, so every missing sequence was genuinely lost.
+        /// Tracks unreliable sequence gaps and credits late arrivals in the current loss window.
         /// </summary>
         /// <param name="channel">Channel the packet arrived on.</param>
         /// <param name="sequence">Sequence number carried by the packet.</param>
-        private void TrackUnreliableSequences(byte channel, uint sequence)
+        internal void TrackUnreliableSequences(byte channel, uint sequence)
         {
-            if (_lastUnreliableSequences.TryGetValue(channel, out uint last))
+            if (!_lastUnreliableSequences.TryGetValue(channel, out var last))
             {
-                uint delta = unchecked(sequence - last);
-                if (delta == 0)
-                {
-                    // Duplicate or reordered packet — not a loss sample.
-                    return;
-                }
+                _lossPacketsExpected++;
+                _lastUnreliableSequences[channel] = (sequence, 0, _lossWindowGeneration);
+                return;
+            }
 
-                if (delta < 256)
-                {
-                    _lossPacketsExpected += delta;
-                    if (delta > 1)
-                    {
-                        _lossPacketsLost += delta - 1;
-                    }
-                }
-                // else: sequence jump after a reset/wrap — ignore the sample.
+            ulong missing = last.Window == _lossWindowGeneration ? last.Missing : 0;
+            if (!IsSequenceNewer(sequence, last.Sequence))
+            {
+                uint age = unchecked(last.Sequence - sequence);
+                if (age >= 64 || (missing & (1UL << (int)age)) == 0) return;
+                _lossPacketsLost--;
+                _lastUnreliableSequences[channel] = (last.Sequence, missing & ~(1UL << (int)age), _lossWindowGeneration);
+                return;
+            }
+
+            uint delta = unchecked(sequence - last.Sequence);
+            if (delta >= 256)
+            {
+                // A large discontinuity establishes a new baseline.
+                _lossPacketsExpected++;
+                missing = 0;
             }
             else
             {
-                _lossPacketsExpected++;
+                _lossPacketsExpected += delta;
+                _lossPacketsLost += delta - 1;
+                missing = delta >= 64 ? ~1UL : (missing << (int)delta) | ((1UL << (int)delta) - 2);
             }
-
-            _lastUnreliableSequences[channel] = sequence;
+            _lastUnreliableSequences[channel] = (sequence, missing, _lossWindowGeneration);
         }
 
         /// <summary>
         /// Rolls the packet-loss window forward (once every 5 seconds) and publishes the
         /// estimate used by the diagnostics overlay.
         /// </summary>
-        private void UpdatePacketLossWindow(long now)
+        internal void UpdatePacketLossWindow(long now)
         {
             if (_lossWindowStartMs == 0)
             {
@@ -695,6 +697,7 @@ namespace SilksongCoop.Core.Networking
             _lossPacketsExpected = 0;
             _lossPacketsLost = 0;
             _lossWindowStartMs = now;
+            _lossWindowGeneration++;
         }
 
         private void DispatchData(byte[]? data, int length = -1, bool pooled = false)

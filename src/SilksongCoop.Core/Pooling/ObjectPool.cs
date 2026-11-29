@@ -17,11 +17,13 @@ namespace SilksongCoop.Core.Pooling
 
         public ObjectPool(int initialSize = 16, int maxSize = 256, Action<T>? onGet = null, Action<T>? onReturn = null)
         {
+            if (initialSize < 0) throw new ArgumentOutOfRangeException(nameof(initialSize));
+            if (maxSize < 0) throw new ArgumentOutOfRangeException(nameof(maxSize));
             _maxSize = maxSize;
             _onGet = onGet;
             _onReturn = onReturn;
 
-            for (int i = 0; i < initialSize; i++)
+            for (int i = 0; i < Math.Min(initialSize, maxSize); i++)
             {
                 _pool.Push(new T());
             }

@@ -1,5 +1,7 @@
 # Reconnect and resync
 
+This guide describes the 4.0.3 candidate and [protocol v14](protocol-v14.md).
+
 ## What works today
 
 - **Transport reconnect.** Auto-reconnect attempts are driven by the plugin; on a
@@ -14,13 +16,17 @@
   cached and retried; the applied revision is recorded when the retry succeeds and
   re-checked immediately before applying, so a newer revision applied in the
   meantime is not rolled back by the older cached entry.
-- **Reliable-drop recovery.** If transport backpressure rejects reliable packets,
-  the host replays world/persistent state and a full snapshot after the backlog
-  drains, and quest sync re-sends its full allowlisted snapshot. Currency queues
-  behind the backlog and is sent in order as space becomes available. The queue
-  belongs to the connection that produced the transactions.
+- **Reliable-drop recovery.** World and persistent state are replayed in
+  bounded batches. Quest sync replays its journal of authored changes. When a
+  catch-up batch is refused, that peer resumes at the refused batch.
+- **Wallet reconnect.** The sender keeps a journal of unconfirmed currency
+  transactions for each peer. On reconnect to the same room with the same
+  loaded save, the sender can retry them in order. The receiver deduplicates
+  replayed transactions and sends receipts again. A full receipt queue or an
+  expired receipt fails the connection so it can recover on reconnect.
 - **Save changes.** Leaving or replacing the loaded save ends the co-op session
-  and discards pending wallet reconciliation for that save.
+  and clears its wallet journal, pending reconciliation and inventory snapshot
+  transaction IDs. A fresh wallet seed establishes the balance for a new save.
 - **Boss-death catch-up.** The host keeps boss death records across scene changes
   (`DeadEnemyRegistry`), and a client that receives a dead-boss snapshot while the
   boss room is unloaded caches it until the scene loads. Ordinary-enemy deaths are
@@ -28,28 +34,25 @@
 
 ## Initial synchronization status
 
-`CatchUpCompletePacket` is a marker on the ordered currency channel. The sender
-queues it after the wallet snapshot. It cannot confirm arrival or application
-on the other channels. The status UI calls this boundary "Initial state queued".
+`CatchUpCompletePacket` travels on each of the ordered Currency, Death and
+World channels. Each marker follows that channel's initial data and carries the
+recipient's save-instance token. "Initial state queued" describes local sends.
+The peer reaches Ready after both sides have completed their initial sends and
+the local client has received all three matching markers. World objects and
+checkpoints can still wait in a receiver's local queue until their scene loads.
 
 The sender retains the original wallet snapshot during retries. The seed has a
-20-second deadline. The marker has a 40-second total deadline from the initial
-catch-up attempt. Refused markers are retried without restarting inventory or
-wallet synchronization. A deadline for an expired reliable send closes the
-affected Steam peer or fails the UDP connection. Readiness reset cancels
-incomplete assemblies and pending sends. Repeated complete wallet snapshots on
-the same connection are ignored.
+20-second deadline. The marker deadline starts at 40 seconds and extends to at
+least 20 seconds after the most recent successful world or quest replay batch.
+Refused markers retry without restarting inventory or wallet synchronization.
+On expiry, the affected Steam peer or the UDP connection fails. Readiness reset
+cancels incomplete assemblies and pending sends. Repeated complete wallet
+snapshots on the same connection are ignored.
 
-## What does not exist
+## Replay limits
 
-- There is no `SessionId` / `ConnectionEpoch` handshake and no delta resync:
-  catch-up is a full replay of the registered state.
-- Compatibility checks include the game build, but reconnect has no separate
-  identifier for the previous game session.
-- Disconnect during a scene change does not preserve per-scene state in a formal
-  way; only the pending caches and the boss-death registry described above survive.
-
-## Related limits
-
-The region/replay registries are capped (1024 world events, bounded pending
-caches). A very large world can therefore drop the oldest catch-up entries.
+Connect verifies the game build. The save-instance token scopes catch-up
+markers. World recovery replays the registered state, with up to 1024 world
+events and 2048 persistent values. Separate bounded queues hold events and
+values awaiting an unloaded scene or object. When a registry reaches its cap,
+older entries can be evicted.

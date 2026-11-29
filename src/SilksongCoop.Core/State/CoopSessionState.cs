@@ -47,6 +47,9 @@ namespace SilksongCoop.Core.State
         private IReadOnlyList<NetworkPeerId> _remotePeerIdsSnapshot = Array.Empty<NetworkPeerId>();
         private string? _currentRoomCode;
         private ulong? _steamLobbyId;
+        private const int MaxObservedEntries = 64;
+        private readonly List<NetworkPeerId> _observedPeers = new List<NetworkPeerId>();
+        private readonly List<ulong> _observedSteamLobbyIds = new List<ulong>();
 
         private int _roundTripTimeMs;
         private uint _sentPackets;
@@ -54,6 +57,8 @@ namespace SilksongCoop.Core.State
         private ulong _sentBytes;
         private ulong _receivedBytes;
         private uint _currentTick;
+
+        public CoopSessionState() => Peers = new PeerRegistry(_lock);
 
         #endregion
 
@@ -74,7 +79,14 @@ namespace SilksongCoop.Core.State
         public NetworkPeerId? LocalPeerId
         {
             get { lock (_lock) { return _localPeerId; } }
-            set { lock (_lock) { _localPeerId = value; } }
+            set
+            {
+                lock (_lock)
+                {
+                    _localPeerId = value;
+                    if (value.HasValue) RecordObservedPeerCore(value.Value);
+                }
+            }
         }
 
         public NetworkPeerId? RemotePeerId
@@ -84,11 +96,9 @@ namespace SilksongCoop.Core.State
             {
                 lock (_lock)
                 {
-                    _remotePeerId = value;
-                    _remotePeerIds.Clear();
-                    if (value.HasValue) _remotePeerIds.Add(value.Value);
-                    RebuildRemotePeerIdsSnapshot();
+                    ReplaceRemotePeers(value);
                 }
+                Peers.PublishChanges();
             }
         }
 
@@ -116,7 +126,29 @@ namespace SilksongCoop.Core.State
         /// Peer lifecycle registry (Connecting/Authenticated/Ready). Single-peer code can
         /// keep using <see cref="RemotePeerId"/>; new multi-peer code should use this.
         /// </summary>
-        public PeerRegistry Peers { get; } = new PeerRegistry();
+        public PeerRegistry Peers { get; }
+
+        private void ReplaceRemotePeers(NetworkPeerId? peer, bool resetReadiness = false)
+        {
+            if (!peer.HasValue) Peers.ClearDeferred();
+            else
+            {
+                foreach (var existing in Peers.Peers)
+                    if (existing.Peer != peer.Value) Peers.RemoveDeferred(existing.Peer);
+            }
+
+            _remotePeerId = peer;
+            _remotePeerIds.Clear();
+            if (peer.HasValue)
+            {
+                _remotePeerIds.Add(peer.Value);
+                RecordObservedPeerCore(peer.Value);
+                var state = !resetReadiness && Peers.TryGet(peer.Value, out var record)
+                    ? record.State : PeerState.Authenticated;
+                Peers.UpsertDeferred(peer.Value, state);
+            }
+            RebuildRemotePeerIdsSnapshot();
+        }
 
         public void AddRemotePeer(NetworkPeerId peer)
         {
@@ -155,14 +187,18 @@ namespace SilksongCoop.Core.State
                 }
 
                 if (changed) RebuildRemotePeerIdsSnapshot();
+                RecordObservedPeerCore(peer);
+                var state = Peers.TryGet(peer, out var record) ? record.State : PeerState.Authenticated;
+                Peers.UpsertDeferred(peer, state);
             }
-            Peers.Upsert(peer, PeerState.Ready);
+            Peers.PublishChanges();
         }
 
         public void RemoveRemotePeer(NetworkPeerId peer)
         {
             lock (_lock)
             {
+                RecordObservedPeerCore(peer);
                 bool changed = _remotePeerIds.Remove(peer);
                 if (_remotePeerId.HasValue && _remotePeerId.Value == peer)
                 {
@@ -170,8 +206,85 @@ namespace SilksongCoop.Core.State
                     changed = true;
                 }
                 if (changed) RebuildRemotePeerIdsSnapshot();
-                Peers.Remove(peer);
+                Peers.RemoveDeferred(peer);
             }
+            Peers.PublishChanges();
+        }
+
+        public void SetRemotePeerState(NetworkPeerId peer, PeerState state)
+        {
+            lock (_lock)
+            {
+                if (Peers.TryGet(peer, out var existing) && existing.State != state)
+                    Peers.SetStateDeferred(existing.Peer, state);
+            }
+            Peers.PublishChanges();
+        }
+
+        public void ResetRemotePeerReadiness()
+        {
+            lock (_lock)
+            {
+                foreach (var existing in Peers.Peers)
+                    if (existing.State == PeerState.Ready)
+                        Peers.SetStateDeferred(existing.Peer, PeerState.Authenticated);
+            }
+            Peers.PublishChanges();
+        }
+
+        public IReadOnlyList<NetworkPeerId> ObservedPeers
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return _observedPeers.Count == 0
+                        ? Array.Empty<NetworkPeerId>()
+                        : Array.AsReadOnly(_observedPeers.ToArray());
+                }
+            }
+        }
+
+        public IReadOnlyList<ulong> ObservedSteamLobbyIds
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return _observedSteamLobbyIds.Count == 0
+                        ? Array.Empty<ulong>()
+                        : Array.AsReadOnly(_observedSteamLobbyIds.ToArray());
+                }
+            }
+        }
+
+        public void RecordObservedPeer(NetworkPeerId peer)
+        {
+            lock (_lock)
+            {
+                RecordObservedPeerCore(peer);
+            }
+        }
+
+        private void RecordObservedPeerCore(NetworkPeerId peer)
+        {
+            if (peer.Value == 0 && string.IsNullOrWhiteSpace(peer.DisplayName)) return;
+
+            for (int i = 0; i < _observedPeers.Count; i++)
+            {
+                var existing = _observedPeers[i];
+                if (existing.Value == peer.Value &&
+                    string.Equals(existing.DisplayName, peer.DisplayName, StringComparison.Ordinal))
+                {
+                    return;
+                }
+            }
+
+            if (_observedPeers.Count >= MaxObservedEntries)
+            {
+                _observedPeers.RemoveAt(0);
+            }
+            _observedPeers.Add(peer);
         }
 
         public string? CurrentRoomCode
@@ -183,7 +296,21 @@ namespace SilksongCoop.Core.State
         public ulong? SteamLobbyId
         {
             get { lock (_lock) { return _steamLobbyId; } }
-            set { lock (_lock) { _steamLobbyId = value; } }
+            set
+            {
+                lock (_lock)
+                {
+                    _steamLobbyId = value;
+                    if (value.HasValue && value.Value != 0 && !_observedSteamLobbyIds.Contains(value.Value))
+                    {
+                        if (_observedSteamLobbyIds.Count >= MaxObservedEntries)
+                        {
+                            _observedSteamLobbyIds.RemoveAt(0);
+                        }
+                        _observedSteamLobbyIds.Add(value.Value);
+                    }
+                }
+            }
         }
 
         public int RoundTripTimeMs
@@ -263,9 +390,11 @@ namespace SilksongCoop.Core.State
                 LocalPeerId = localId;
                 CurrentRoomCode = roomCode;
                 Status = SessionStatus.Hosting;
+                RecordObservedPeerCore(localId);
+                ReplaceRemotePeers(null);
+                Peers.EnqueueNotification(() => OnStatusChanged?.Invoke(old, SessionStatus.Hosting));
             }
-            Peers.Clear();
-            OnStatusChanged?.Invoke(old, Status);
+            Peers.PublishChanges();
         }
 
         /// <summary>
@@ -283,9 +412,11 @@ namespace SilksongCoop.Core.State
                 LocalPeerId = localId;
                 CurrentRoomCode = targetCode;
                 Status = SessionStatus.Connecting;
+                RecordObservedPeerCore(localId);
+                ReplaceRemotePeers(null);
+                Peers.EnqueueNotification(() => OnStatusChanged?.Invoke(old, SessionStatus.Connecting));
             }
-            Peers.Clear();
-            OnStatusChanged?.Invoke(old, Status);
+            Peers.PublishChanges();
         }
 
         /// <summary>
@@ -307,63 +438,42 @@ namespace SilksongCoop.Core.State
                 {
                     Role = role;
                 }
-                RemotePeerId = remoteId;
+                ReplaceRemotePeers(remoteId, resetReadiness: true);
                 Status = SessionStatus.Connected;
+                Peers.EnqueueNotification(() => OnStatusChanged?.Invoke(old, SessionStatus.Connected));
+                Peers.EnqueueNotification(() => OnPeerJoined?.Invoke(remoteId));
             }
-            Peers.Upsert(remoteId, PeerState.Ready);
-            OnStatusChanged?.Invoke(old, Status);
-            OnPeerJoined?.Invoke(remoteId);
+            Peers.PublishChanges();
         }
 
         /// <summary>
         /// Transitions the session to spectating state (typically after death).
         /// </summary>
         public void SetSpectating()
-        {
-            SessionStatus old;
-            SessionStatus newStatus;
-            lock (_lock)
-            {
-                if (!IsConnected) return;
-                old = Status;
-                Status = SessionStatus.Spectating;
-                newStatus = Status;
-            }
-            OnStatusChanged?.Invoke(old, newStatus);
-        }
+            => SetConnectedStatus(SessionStatus.Spectating);
 
         /// <summary>
         /// Transitions the session to team wipe state.
         /// </summary>
         public void SetTeamWipe()
-        {
-            SessionStatus old;
-            SessionStatus newStatus;
-            lock (_lock)
-            {
-                if (!IsConnected) return;
-                old = Status;
-                Status = SessionStatus.TeamWipe;
-                newStatus = Status;
-            }
-            OnStatusChanged?.Invoke(old, newStatus);
-        }
+            => SetConnectedStatus(SessionStatus.TeamWipe);
 
         /// <summary>
         /// Returns the session to active connected state from spectating or team wipe.
         /// </summary>
         public void ReturnToActive()
+            => SetConnectedStatus(SessionStatus.Connected);
+
+        private void SetConnectedStatus(SessionStatus status)
         {
-            SessionStatus old;
-            SessionStatus newStatus;
             lock (_lock)
             {
                 if (!IsConnected) return;
-                old = Status;
-                Status = SessionStatus.Connected;
-                newStatus = Status;
+                var old = _status;
+                _status = status;
+                Peers.EnqueueNotification(() => OnStatusChanged?.Invoke(old, status));
             }
-            OnStatusChanged?.Invoke(old, newStatus);
+            Peers.PublishChanges();
         }
 
         /// <summary>
@@ -381,17 +491,14 @@ namespace SilksongCoop.Core.State
 
                 Status = SessionStatus.Disconnected;
                 Role = SessionRole.None;
-                RemotePeerId = null;
+                ReplaceRemotePeers(null);
                 CurrentRoomCode = null;
                 SteamLobbyId = null;
+                Peers.EnqueueNotification(() => OnStatusChanged?.Invoke(old, SessionStatus.Disconnected));
+                if (remote.HasValue)
+                    Peers.EnqueueNotification(() => OnPeerLeft?.Invoke(remote.Value, reason));
             }
-
-            Peers.Clear();
-            OnStatusChanged?.Invoke(old, Status);
-            if (remote.HasValue)
-            {
-                OnPeerLeft?.Invoke(remote.Value, reason);
-            }
+            Peers.PublishChanges();
         }
 
         /// <summary>

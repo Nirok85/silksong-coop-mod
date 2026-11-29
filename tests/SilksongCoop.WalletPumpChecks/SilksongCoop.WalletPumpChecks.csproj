@@ -8,10 +8,19 @@
   <ItemGroup>
     <ProjectReference Include="../../src/SilksongCoop.Core/SilksongCoop.Core.csproj" />
     <Compile Include="../../src/SilksongCoop.Mod/Coordinators/PeerHandshakeCoordinator.cs" Link="Production/Coordinators/PeerHandshakeCoordinator.cs" />
+    <Compile Include="../../src/SilksongCoop.Mod/Coordinators/IncomingPacketRouter.cs" Link="Production/Coordinators/IncomingPacketRouter.cs" />
+    <Compile Include="../../src/SilksongCoop.Mod/Coordinators/InventoryApplicationCoordinator.cs" Link="Production/Coordinators/InventoryApplicationCoordinator.cs" />
+    <Compile Include="../../src/SilksongCoop.Mod/Coordinators/InventoryApplicationCoordinator.Fragments.cs" Link="Production/Coordinators/InventoryApplicationCoordinator.Fragments.cs" />
     <Compile Include="../../src/SilksongCoop.Mod/Services/ISessionService.cs" Link="Production/Services/ISessionService.cs" />
     <Compile Include="../../src/SilksongCoop.Mod/Services/ISyncOrchestrator.cs" Link="Production/Services/ISyncOrchestrator.cs" />
     <Compile Include="../../src/SilksongCoop.Mod/Services/INetworkDiagnostics.cs" Link="Production/Services/INetworkDiagnostics.cs" />
     <Compile Include="../../src/SilksongCoop.Mod/Services/PacketSender.cs" Link="Production/Services/PacketSender.cs" />
+    <Compile Include="../../src/SilksongCoop.Mod/Services/DeathSyncManager.cs" Link="Production/Services/DeathSyncManager.cs" />
+    <Compile Include="../../src/SilksongCoop.Mod/Services/InventorySyncManager.cs" Link="Production/Services/InventorySyncManager.cs" />
+    <Compile Include="../../src/SilksongCoop.Mod/Services/QuestStateSyncManager.cs" Link="Production/Services/QuestStateSyncManager.cs" />
+    <Compile Include="../../src/SilksongCoop.Mod/Settings/KeybindManager.cs" Link="Production/Settings/KeybindManager.cs" />
+    <Compile Include="../../src/SilksongCoop.Mod/Services/IGameplayActions.cs" Link="Production/Services/IGameplayActions.cs" />
+    <Compile Include="../../src/SilksongCoop.Mod/Services/ITransportService.cs" Link="Production/Services/ITransportService.cs" />
     <Compile Include="../../src/SilksongCoop.Mod/State/RemoteApplyScope.cs" Link="Production/State/RemoteApplyScope.cs" />
   </ItemGroup>
 </Project>

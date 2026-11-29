@@ -6,6 +6,52 @@ namespace SilksongCoop.Tests.State
     public class FragmentBaselineTests
     {
         [Theory]
+        [InlineData(5, 4)]
+        [InlineData(9, 2)]
+        public void IdentifiedFragments_MergeConcurrentFindsAndDeduplicateReplay(int startingMaximum, int unitsPerUpgrade)
+        {
+            var ledger = new FragmentAcquisitions(unitsPerUpgrade, startingMaximum, 64);
+            Assert.True(ledger.Record(101));
+
+            // Both saves have one new piece and exchange the other's identified piece.
+            int earned = startingMaximum;
+            Assert.True(ledger.TryMergeNewKey(ref earned, 1, startingMaximum, startingMaximum, out var result));
+            Assert.True(ledger.Record(102));
+            Assert.False(ledger.Record(101));
+            Assert.False(ledger.Record(102));
+            Assert.Equal(startingMaximum + 2 / unitsPerUpgrade, result.Maximum);
+            Assert.Equal(2 % unitsPerUpgrade, result.Partial);
+            Assert.Equal(2, ledger.TotalUnits(earned, result.Partial));
+        }
+
+        [Theory]
+        [InlineData(9, 2)]
+        [InlineData(5, 4)]
+        public void LegacyCountAndSameIdentifiedFragment_MergeWithoutDoubleCredit(int startingMaximum, int unitsPerUpgrade)
+        {
+            var identified = new FragmentAcquisitions(unitsPerUpgrade, startingMaximum, 64);
+            var legacy = new FragmentAcquisitions(unitsPerUpgrade, startingMaximum, 64);
+            Assert.True(identified.Record(10));
+            int earned = startingMaximum;
+            Assert.True(identified.TryMergeTotal(ref earned, 1, legacy.TotalUnits(earned, 1),
+                startingMaximum, startingMaximum, out var knownResult));
+            Assert.Equal(startingMaximum, knownResult.Maximum);
+            Assert.Equal(1, knownResult.Partial);
+
+            Assert.True(legacy.TryMergeTotal(ref earned, 1, identified.TotalUnits(earned, knownResult.Partial),
+                startingMaximum, startingMaximum, out var baseline));
+            Assert.True(legacy.TryMergeNewKey(ref earned, baseline.Partial, startingMaximum, startingMaximum, out var legacyResult));
+            Assert.True(legacy.Record(10));
+            Assert.Equal(startingMaximum, legacyResult.Maximum);
+            Assert.Equal(1, legacyResult.Partial);
+            Assert.False(legacy.Record(10));
+
+            Assert.True(legacy.TryMergeTotal(ref earned, 1, unitsPerUpgrade, startingMaximum, startingMaximum, out var higher));
+            Assert.Equal(startingMaximum + 1, higher.Maximum);
+            Assert.Equal(0, higher.Partial);
+        }
+
+        [Theory]
         [InlineData(5, 3, 6, 0)]
         [InlineData(6, 0, 5, 3)]
         public void HealthBaseline_MergesTotalProgressWithoutPhantomPieces(

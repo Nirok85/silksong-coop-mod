@@ -11,12 +11,6 @@ namespace SilksongCoop.Mod.Hooks
     [HarmonyPatch]
     public static class HeroVitalsHooks
     {
-        #region Fields
-
-        private static int _lastNailUpgradeLevel = -1;
-
-        #endregion
-
         #region Harmony Patches
 
         /// <summary>
@@ -25,17 +19,18 @@ namespace SilksongCoop.Mod.Hooks
         /// <param name="amount">The amount of health added to max.</param>
         [HarmonyPostfix]
         [HarmonyPatch(typeof(HeroController), nameof(HeroController.AddToMaxHealth))]
-        public static void PostfixAddToMaxHealth(int amount)
+        public static void PostfixAddToMaxHealth(int amount, bool __runOriginal)
         {
-            if (RemoteApplyScope.IsActive) return;
+            if (!__runOriginal || RemoteApplyScope.IsActive) return;
             
             try
             {
-                if (SilksongCoopPlugin.Instance?.VitalsSync == null || !SilksongCoopPlugin.Instance.SessionState.IsConnected) return;
-                if (HeroController.instance == null || PlayerData.instance == null) return;
-                
-                SilksongCoopPlugin.Instance.NoteLocalHealthUpgrade(amount);
-                SilksongCoopPlugin.Instance.VitalsSync.OnLocalMaxHealthUpgrade(PlayerData.instance.maxHealthBase);
+                var plugin = SilksongCoopPlugin.Instance;
+                var save = PlayerData.instance;
+                if (plugin == null || save == null) return;
+                plugin.NoteLocalHealthUpgrade(amount);
+                if (plugin.SessionState?.IsConnected == true)
+                    plugin.VitalsSync?.OnLocalMaxHealthUpgrade(save.maxHealthBase);
             }
             catch (Exception ex)
             {
@@ -49,17 +44,18 @@ namespace SilksongCoop.Mod.Hooks
         /// <param name="amount">The amount of silk added to max.</param>
         [HarmonyPostfix]
         [HarmonyPatch(typeof(HeroController), nameof(HeroController.AddToMaxSilk))]
-        public static void PostfixAddToMaxSilk(int amount)
+        public static void PostfixAddToMaxSilk(int amount, bool __runOriginal)
         {
-            if (RemoteApplyScope.IsActive) return;
+            if (!__runOriginal || RemoteApplyScope.IsActive) return;
             
             try
             {
-                if (SilksongCoopPlugin.Instance?.VitalsSync == null || !SilksongCoopPlugin.Instance.SessionState.IsConnected) return;
-                if (HeroController.instance == null || PlayerData.instance == null) return;
-                
-                SilksongCoopPlugin.Instance.NoteLocalSilkUpgrade(amount);
-                SilksongCoopPlugin.Instance.VitalsSync.OnLocalMaxSilkUpgrade(PlayerData.instance.silkMax);
+                var plugin = SilksongCoopPlugin.Instance;
+                var save = PlayerData.instance;
+                if (plugin == null || save == null) return;
+                plugin.NoteLocalSilkUpgrade(amount);
+                if (plugin.SessionState?.IsConnected == true)
+                    plugin.VitalsSync?.OnLocalMaxSilkUpgrade(save.silkMax);
             }
             catch (Exception ex)
             {
@@ -209,19 +205,7 @@ namespace SilksongCoop.Mod.Hooks
 
                 if (intName == "nailUpgrades" && SilksongCoopPlugin.Instance?.VitalsSync != null)
                 {
-                    if (value != _lastNailUpgradeLevel)
-                    {
-                        _lastNailUpgradeLevel = value;
-                        SilksongCoopPlugin.Instance.VitalsSync.OnLocalNeedleUpgrade(value);
-                    }
-                }
-                else if (intName == "heartPieces")
-                {
-                    SilksongCoopPlugin.Instance?.BroadcastHeartPieces(value);
-                }
-                else if (intName == "silkSpoolParts")
-                {
-                    SilksongCoopPlugin.Instance?.BroadcastSilkParts(value);
+                    SilksongCoopPlugin.Instance.VitalsSync.OnLocalNeedleUpgrade(value);
                 }
             }
             catch (Exception ex)
@@ -249,19 +233,7 @@ namespace SilksongCoop.Mod.Hooks
 
                 if (intName == "nailUpgrades" && SilksongCoopPlugin.Instance?.VitalsSync != null)
                 {
-                    if (pd.nailUpgrades != _lastNailUpgradeLevel)
-                    {
-                        _lastNailUpgradeLevel = pd.nailUpgrades;
-                        SilksongCoopPlugin.Instance.VitalsSync.OnLocalNeedleUpgrade(pd.nailUpgrades);
-                    }
-                }
-                else if (intName == "heartPieces")
-                {
-                    SilksongCoopPlugin.Instance?.BroadcastHeartPieces(pd.heartPieces);
-                }
-                else if (intName == "silkSpoolParts")
-                {
-                    SilksongCoopPlugin.Instance?.BroadcastSilkParts(pd.silkSpoolParts);
+                    SilksongCoopPlugin.Instance.VitalsSync.OnLocalNeedleUpgrade(pd.nailUpgrades);
                 }
             }
             catch (Exception ex)

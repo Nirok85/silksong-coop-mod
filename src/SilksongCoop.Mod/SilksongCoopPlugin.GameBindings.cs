@@ -22,8 +22,8 @@ namespace SilksongCoop.Mod
         private void InstallGameBindings()
         {
             var failures = new Dictionary<string, List<string>>();
+            var pendingPatches = new List<(MethodInfo Method, GameMethodBinding Binding)>();
             var gameAssembly = typeof(PlayerData).Assembly;
-            var harmony = _harmony = new Harmony(PluginGuid);
             foreach (var binding in GameBindingContract.Methods)
             {
                 try
@@ -38,7 +38,7 @@ namespace SilksongCoop.Mod
                         continue;
                     }
                     if (binding.Patches.Length != 0)
-                        InstallBindingPatches(harmony, method, binding);
+                        pendingPatches.Add((method, binding));
                 }
                 catch (Exception ex)
                 {
@@ -61,11 +61,32 @@ namespace SilksongCoop.Mod
                 }
             }
 
-            var report = failures.ToDictionary(entry => entry.Key, entry => string.Join(", ", entry.Value));
-            BindingFailures = new ReadOnlyDictionary<string, string>(report);
-            var required = report.Where(entry => GameBindingContract.Required(entry.Key))
-                .Select(entry => $"{entry.Key} [{entry.Value}]").ToArray();
-            SessionBindingError = required.Length == 0 ? null : $"Incompatible game bindings: {string.Join(" | ", required)}";
+            var report = UpdateBindingReport();
+            if (SessionBindingError == null && pendingPatches.Count > 0)
+            {
+                var harmony = _harmony = new Harmony(PluginGuid);
+                foreach (var (method, binding) in pendingPatches)
+                {
+                    try
+                    {
+                        InstallBindingPatches(harmony, method, binding);
+                    }
+                    catch (Exception ex)
+                    {
+                        AddFailure(binding.Feature, $"{binding.Target} ({ex.Message})");
+                    }
+                }
+
+                report = UpdateBindingReport();
+                if (SessionBindingError != null)
+                {
+                    // Never leave partial Harmony hooks active when a required binding failed
+                    // to patch; coordinators like ReviveCoordinator are not created in that state.
+                    harmony.UnpatchSelf();
+                    _harmony = null;
+                }
+            }
+
             foreach (var entry in report)
                 Logger.LogWarning($"[Coop] {entry.Key} unavailable: {entry.Value}");
 
@@ -75,12 +96,23 @@ namespace SilksongCoop.Mod
                     failures.Add(feature, targets = new List<string>());
                 targets.Add(target);
             }
+
+            Dictionary<string, string> UpdateBindingReport()
+            {
+                var currentReport = failures.ToDictionary(entry => entry.Key, entry => string.Join(", ", entry.Value));
+                BindingFailures = new ReadOnlyDictionary<string, string>(currentReport);
+                var required = currentReport.Where(entry => GameBindingContract.Required(entry.Key))
+                    .Select(entry => $"{entry.Key} [{entry.Value}]").ToArray();
+                SessionBindingError = required.Length == 0 ? null : $"Incompatible game bindings: {string.Join(" | ", required)}";
+                return currentReport;
+            }
         }
 
         private static void InstallBindingPatches(Harmony harmony, MethodInfo method, GameMethodBinding binding)
         {
             HarmonyMethod? prefix = null;
             HarmonyMethod? postfix = null;
+            HarmonyMethod? finalizer = null;
             foreach (string name in binding.Patches)
             {
                 int separator = name.IndexOf('.');
@@ -90,13 +122,15 @@ namespace SilksongCoop.Mod
                 var patch = new HarmonyMethod(hook);
                 if (hook.IsDefined(typeof(HarmonyPrefix))) prefix = patch;
                 else if (hook.IsDefined(typeof(HarmonyPostfix))) postfix = patch;
+                else if (hook.IsDefined(typeof(HarmonyFinalizer))) finalizer = patch;
                 else throw new InvalidOperationException($"Patch {name} is missing its Harmony role.");
             }
 
-            harmony.Patch(method, prefix: prefix, postfix: postfix);
+            harmony.Patch(method, prefix: prefix, postfix: postfix, finalizer: finalizer);
             var installed = Harmony.GetPatchInfo(method);
             if ((prefix != null && installed?.Prefixes.Any(p => p.owner == PluginGuid && p.PatchMethod == prefix.method) != true) ||
-                (postfix != null && installed?.Postfixes.Any(p => p.owner == PluginGuid && p.PatchMethod == postfix.method) != true))
+                (postfix != null && installed?.Postfixes.Any(p => p.owner == PluginGuid && p.PatchMethod == postfix.method) != true) ||
+                (finalizer != null && installed?.Finalizers.Any(p => p.owner == PluginGuid && p.PatchMethod == finalizer.method) != true))
                 throw new InvalidOperationException("Harmony did not register all patches for this target.");
         }
 

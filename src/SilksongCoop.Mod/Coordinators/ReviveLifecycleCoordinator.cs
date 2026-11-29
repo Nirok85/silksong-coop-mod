@@ -78,6 +78,7 @@ namespace SilksongCoop.Mod.Coordinators
             ResetTeamWipeLatch();
             _reviveInvulnerabilityActive = false;
             _insidePlayerDeadHook = false;
+            _spectatorCameraFollow = true;
         }
 
         public void OnSessionEnded()
@@ -295,7 +296,7 @@ namespace SilksongCoop.Mod.Coordinators
                     pd.healthBlue = 0;
                     EventRegister.SendEvent(EventRegisterEvents.HeroHealed);
                     EventRegister.SendEvent(EventRegisterEvents.HealthUpdate);
-                    SilksongCoopPlugin.Instance?.VitalsSync?.BroadcastCurrentVitals();
+                    SilksongCoopPlugin.Instance?.VitalsSync?.OnLocalHealthGained(reviveHp, pd.health);
                 }
 
                 RestoreSpectatorComponents();
@@ -429,6 +430,12 @@ namespace SilksongCoop.Mod.Coordinators
                 {
                     hero.cState.dead = false;
                     hero.cState.hazardDeath = false;
+                }
+
+                var pd = PlayerData.instance;
+                if (pd != null)
+                {
+                    SilksongCoopPlugin.Instance?.VitalsSync?.OnLocalHealthGained(pd.health, pd.health);
                 }
             }
             catch (Exception ex)

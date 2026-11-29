@@ -31,7 +31,9 @@ internal static partial class Program
         fixture.Step(1f);
         Require(fixture.Markers(A).Length == previousMarkers + 1 && !fixture.Coordinator.IsPeerReady(A),
             "A local marker alone must not mark the peer ready.");
-        fixture.Coordinator.HandleCatchUpComplete(A, fixture.Coordinator.WalletSaveInstance);
+        fixture.Coordinator.HandleCatchUpComplete(A, fixture.Coordinator.WalletSaveInstance, NetworkChannels.Currency);
+        fixture.Coordinator.HandleCatchUpComplete(A, fixture.Coordinator.WalletSaveInstance, NetworkChannels.Death);
+        fixture.Coordinator.HandleCatchUpComplete(A, fixture.Coordinator.WalletSaveInstance, NetworkChannels.World);
         Require(fixture.Coordinator.IsPeerReady(A), "A current remote marker must complete peer readiness.");
     }
 

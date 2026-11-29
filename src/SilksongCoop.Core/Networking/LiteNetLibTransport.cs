@@ -144,6 +144,8 @@ namespace SilksongCoop.Core.Networking
         // by source endpoint so one flooding sender cannot starve a legitimate client's
         // handshake. The table is cleared if spoofed sources grow it past the cap.
         private readonly RateLimiter _preAuthLimiter = new RateLimiter(maxTokens: 32, refillRatePerSecond: 16);
+        private readonly RateLimiter _preAuthGlobal = new RateLimiter(maxTokens: 256, refillRatePerSecond: 128);
+        private static readonly NetworkPeerId PreAuthGlobalBucket = new(1, "pre-auth global");
         private const int MaxPreAuthBuckets = 1024;
         private const int MaxDatagramsPerPoll = 256;
         private readonly ConnectionAuthenticator _authenticator = new ConnectionAuthenticator();
@@ -277,7 +279,8 @@ namespace SilksongCoop.Core.Networking
         // Diagnostics: last unreliable sequence per channel is used to estimate packet loss.
         // Unreliable frames are never retransmitted, so sequence gaps are a genuine loss
         // signal (unlike reliable frames, which are repaired by retries).
-        private readonly Dictionary<byte, uint> _lastUnreliableSequences = new();
+        private readonly Dictionary<byte, (uint Sequence, ulong Missing, uint Window)> _lastUnreliableSequences = new();
+        private uint _lossWindowGeneration;
         private long _lossWindowStartMs;
         private long _lossPacketsExpected;
         private long _lossPacketsLost;

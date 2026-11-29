@@ -38,9 +38,8 @@ namespace SilksongCoop.Core.State
 
             // Integer division truncates toward zero; for pre-1970 timestamps that would
             // round the wrong way, so use floor semantics explicitly.
-            long round = unixTimeMs >= 0
-                ? unixTimeMs / interval
-                : -((-unixTimeMs + interval - 1) / interval);
+            long round = unixTimeMs / interval;
+            if (unixTimeMs % interval < 0) round--;
 
             return unchecked((uint)round);
         }

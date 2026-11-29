@@ -28,10 +28,13 @@ namespace SilksongCoop.Mod.Services
         /// <summary>Peers already warned about a filling journal; warns once per peer.</summary>
         private readonly HashSet<NetworkPeerId> _journalWarned = new();
         private readonly HashSet<NetworkPeerId> _currencyPeersReady = new();
-        private readonly Dictionary<NetworkPeerId, HashSet<Guid>> _currencySent = new();
+        // Per-peer cursor in the unconfirmed journal. A reconnect starts again at index zero.
+        private readonly Dictionary<NetworkPeerId, int> _nextCurrencySend = new();
         private readonly Dictionary<NetworkPeerId, (WalletSeedPacket[] Parts, int Next)> _seedSends = new();
+        private readonly Dictionary<NetworkPeerId, (VitalsSyncPacket Packet, float RetryAt)> _pendingVitals = new();
 
         private const int MaxUnconfirmedTransactions = 4096;
+        private const float VitalsRetrySeconds = 0.25f;
 
         private static readonly System.Reflection.FieldInfo CurrencyUpdateQueued =
             AccessTools.Field(typeof(CurrencyManager), "updateQueued");
@@ -76,6 +79,7 @@ namespace SilksongCoop.Mod.Services
             _vitalsSync.OnSharedMaxSilkChanged -= OnSharedMaxSilkChanged;
             _vitalsSync.OnSharedCurrencyChanged -= OnSharedCurrencyChanged;
             _vitalsSync.OnRemotePickupClaimed -= OnRemotePickupClaimed;
+            _pendingVitals.Clear();
         }
 
         public void Initialize() { }
@@ -84,7 +88,16 @@ namespace SilksongCoop.Mod.Services
             var session = _sessionService.SessionState;
             if (session?.IsConnected != true || !session.RemotePeerId.HasValue) return;
 
-            foreach (var peer in _currencyPeersReady.ToArray()) FlushCurrencyJournal(peer);
+            var transport = _transportService.ActiveTransport;
+            if (transport != null && _pendingVitals.Count > 0)
+            {
+                float now = Time.unscaledTime;
+                foreach (var peer in session.RemotePeerIds)
+                    if (_pendingVitals.TryGetValue(peer, out var pending) && now >= pending.RetryAt)
+                        SendVitals(transport, peer, pending.Packet, now);
+            }
+
+            foreach (var peer in session.RemotePeerIds) FlushCurrencyJournal(peer);
             if (_walletReconcilePlayerData != null && !(bool)CurrencyUpdateQueued.GetValue(null))
                 OnCurrencyQueueDrained();
         }
@@ -94,14 +107,16 @@ namespace SilksongCoop.Mod.Services
         public void OnSessionEnded()
         {
             _currencyPeersReady.Clear();
-            _currencySent.Clear();
+            _nextCurrencySend.Clear();
             _seedSends.Clear();
+            _pendingVitals.Clear();
             _walletReconcilePlayerData = null;
         }
 
         internal void ResetCurrencyJournal()
         {
             _currencyJournal.Clear();
+            _nextCurrencySend.Clear();
             _exhaustedCurrencyJournals.Clear();
             _journalWarned.Clear();
         }
@@ -109,14 +124,15 @@ namespace SilksongCoop.Mod.Services
         internal void OnCurrencyPeerDisconnected(NetworkPeerId peer)
         {
             _currencyPeersReady.Remove(peer);
-            _currencySent.Remove(peer);
+            _nextCurrencySend.Remove(peer);
             _seedSends.Remove(peer);
+            _pendingVitals.Remove(peer);
         }
 
         internal void ForgetCurrencyPeer(NetworkPeerId peer)
         {
             _currencyJournal.Remove(peer);
-            _currencySent.Remove(peer);
+            _nextCurrencySend.Remove(peer);
             _seedSends.Remove(peer);
             _exhaustedCurrencyJournals.Remove(peer);
             _journalWarned.Remove(peer);
@@ -134,9 +150,12 @@ namespace SilksongCoop.Mod.Services
 
         internal void ReceiveCurrencyReceipt(NetworkPeerId peer, Guid transactionId)
         {
-            if (_currencyJournal.TryGetValue(peer, out var journal))
-                journal.RemoveAll(packet => packet.TransactionId == transactionId);
-            if (_currencySent.TryGetValue(peer, out var sent)) sent.Remove(transactionId);
+            if (!_currencyJournal.TryGetValue(peer, out var journal)) return;
+            int index = journal.FindIndex(packet => packet.TransactionId == transactionId);
+            if (index < 0) return;
+            journal.RemoveAt(index);
+            if (_nextCurrencySend.TryGetValue(peer, out int next) && index < next)
+                _nextCurrencySend[peer] = next - 1;
         }
 
         internal long GetPendingCurrencyDelta(NetworkPeerId peer, Core.Protocol.Packets.CurrencyType currency)
@@ -176,14 +195,16 @@ namespace SilksongCoop.Mod.Services
         {
             var transport = _transportService.ActiveTransport;
             if (transport == null || !_currencyPeersReady.Contains(peer) || !_currencyJournal.TryGetValue(peer, out var journal)) return;
-            if (!_currencySent.TryGetValue(peer, out var sent)) _currencySent[peer] = sent = new HashSet<Guid>();
             int budget = 32;
-            foreach (var packet in journal)
+            while (budget-- > 0 && _currencyPeersReady.Contains(peer))
             {
-                if (sent.Contains(packet.TransactionId)) continue;
-                if (budget-- <= 0) break;
+                _nextCurrencySend.TryGetValue(peer, out int next);
+                if (next >= journal.Count) break;
+                var packet = journal[next];
                 if (!PacketSender.SendTo(transport, peer, packet, DeliveryMethod.ReliableOrdered, NetworkChannels.Currency, 64, Diagnostics)) break;
-                sent.Add(packet.TransactionId);
+                _nextCurrencySend.TryGetValue(peer, out next);
+                if (_currencyPeersReady.Contains(peer) && next < journal.Count && journal[next].TransactionId == packet.TransactionId)
+                    _nextCurrencySend[peer] = next + 1;
             }
         }
 
@@ -191,7 +212,27 @@ namespace SilksongCoop.Mod.Services
 
         private void OnOutgoingVitals(VitalsSyncPacket packet)
         {
-            SendPacket(packet, DeliveryMethod.ReliableOrdered, NetworkChannels.Vitals);
+            var session = _sessionService.SessionState;
+            if (session?.IsConnected != true) return;
+
+            var transport = _transportService.ActiveTransport;
+            float now = Time.unscaledTime;
+            foreach (var peer in session.RemotePeerIds)
+            {
+                if (_pendingVitals.TryGetValue(peer, out var pending) && now < pending.RetryAt)
+                    _pendingVitals[peer] = (packet, pending.RetryAt);
+                else
+                    SendVitals(transport, peer, packet, now);
+            }
+        }
+
+        private void SendVitals(INetworkTransport? transport, NetworkPeerId peer, VitalsSyncPacket packet, float now)
+        {
+            if (transport != null && PacketSender.SendTo(transport, peer, packet, DeliveryMethod.ReliableOrdered,
+                    NetworkChannels.Vitals, 64, Diagnostics, "[VitalsSyncManager]"))
+                _pendingVitals.Remove(peer);
+            else
+                _pendingVitals[peer] = (packet, now + VitalsRetrySeconds);
         }
 
         private void OnOutgoingCurrency(CurrencySyncPacket packet)
@@ -214,14 +255,15 @@ namespace SilksongCoop.Mod.Services
                     _journalWarned.Add(pair.Key))
                 {
                     SilksongCoopPlugin.LogWarn(
-                        $"[Coop] Currency journal for {pair.Key} is at {pair.Value.Count}/{MaxUnconfirmedTransactions} unconfirmed transactions; the partner may have stopped confirming receipts.");
+                        $"[Coop] Currency journal for peer {pair.Key.Value} is at {pair.Value.Count}/{MaxUnconfirmedTransactions} unconfirmed transactions; the partner may have stopped confirming receipts.");
                 }
                 if (pair.Value.Count >= MaxUnconfirmedTransactions)
                 {
                     _exhaustedCurrencyJournals.Add(pair.Key);
                     pair.Value.Clear();
+                    _nextCurrencySend.Remove(pair.Key);
                     pair.Value.TrimExcess();
-                    SilksongCoopPlugin.LogWarn($"[Coop] Currency journal exhausted for {pair.Key}.");
+                    SilksongCoopPlugin.LogWarn($"[Coop] Currency journal exhausted for peer {pair.Key.Value}.");
                     if (session.RemotePeerIds.Contains(pair.Key))
                     {
                         if (_transportService.ActiveTransport is SteamP2PTransport steam)
@@ -241,15 +283,6 @@ namespace SilksongCoop.Mod.Services
                 pair.Value.Add(packet);
                 if (_currencyPeersReady.Contains(pair.Key)) FlushCurrencyJournal(pair.Key);
             }
-        }
-
-        private void SendPacket<T>(T packet, DeliveryMethod method, byte channel) where T : struct, IPacket
-        {
-            var transport = _transportService.ActiveTransport;
-            var session = _sessionService.SessionState;
-            if (transport == null || session?.IsConnected != true) return;
-
-            PacketSender.SendToAll(transport, packet, method, channel, 64, Diagnostics, "[VitalsSyncManager]");
         }
 
         private void OnSharedMaxHealthChanged(int newMax)

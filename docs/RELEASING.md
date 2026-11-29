@@ -53,11 +53,12 @@ produces archives whose filenames disagree with the plugin version reported in
 | `src/SilksongCoop.Core/SilksongCoop.Core.csproj` | `<Version>`, `<AssemblyVersion>`, `<FileVersion>` |
 | `src/SilksongCoop.Mod/SilksongCoopPlugin.cs` | `public const string PluginVersion` |
 | `CHANGELOG.md` | new `## [x.y.z] - YYYY-MM-DD` section |
-| `README.md`, `README.ru.md` | version badge, archive names, download link |
-| `ROADMAP.md` | current release line |
+| `README.md`, `README.ru.md` | candidate version and archive name before release, published badge and download link when releasing |
+| `ROADMAP.md`, `docs/README.md`, `docs/game-compatibility.md` | published release and development version |
 
-`assets/INSTALL.txt` needs no edit: `scripts/package-release.sh` substitutes
-`__VERSION__` while packaging.
+`scripts/package-release.ps1` substitutes `__VERSION__` in
+`assets/INSTALL.txt` and sets the packaged Thunderstore manifest version.
+The Bash wrapper calls the same script.
 
 Sanity check before committing:
 
@@ -72,7 +73,7 @@ Or run the cross-platform preflight, which verifies both csproj versions,
 the build and the tests:
 
 ```powershell
-pwsh ./scripts/preflight-release.ps1 -AllowDirty
+pwsh ./scripts/preflight-release.ps1 -ManagedDir '<managed-dir>' -AllowDirty
 ```
 
 `CHANGELOG.md` follows [Keep a Changelog](https://keepachangelog.com/): the
@@ -80,13 +81,15 @@ section is the release body, so write it for players, not only for maintainers.
 
 ## 2. Verify
 
-```bash
-dotnet build SilksongCoop.sln -c Release
-dotnet test tests/SilksongCoop.Tests/SilksongCoop.Tests.csproj -c Release
+```powershell
+pwsh ./scripts/preflight-release.ps1 -ManagedDir '<managed-dir>'
 ```
 
-Expected: 0 warnings (warnings are errors in Release) and all tests passing.
-The hosted CI job builds Core and runs the Core test project. The Mod job is
+Run full preflight from the clean release commit. It builds Release with
+warnings treated as errors, runs xUnit and the four console checks, validates
+game bindings against the installed assemblies and checks DLL versions.
+Hosted CI builds the headless solution filter, runs its tests and runs a
+network smoke. The Mod job is
 eligible on pushes and manual runs on `master` or a `v*` release tag when
 `SILKSONG_MOD_RUNNER_ENABLED` is set to the exact string `true`. Otherwise,
 GitHub skips it. If the job is eligible but no matching self-hosted runner is
@@ -109,7 +112,7 @@ bash scripts/package-release.sh dist
 The Bash wrapper invokes the same PowerShell packager. It is also available directly:
 
 ```powershell
-pwsh ./scripts/package-release.ps1 -ManagedDir "<game_dir>\Hollow Knight Silksong_Data\Managed" -BepInExSha256 <pinned-hash>
+pwsh ./scripts/package-release.ps1 -ManagedDir '<managed-dir>'
 ```
 
 `-OutputDir` is optional; when the script is launched with `pwsh -File` and
@@ -134,7 +137,8 @@ The Thunderstore archive (`SilksongCoop_vX.Y.Z_Thunderstore.zip`) is built speci
 - **Icon**: Square 256×256 pixels PNG (up to 256 KiB).
 - **Dependency**: [BepInExPack for Silksong](https://thunderstore.io/c/hollow-knight-silksong/p/silksong_modding/BepInExPack_Silksong/). The local ZIP check validates the manifest and files. Check import and dependency installation separately in clean r2modman and Gale profiles.
 
-The script downloads BepInEx unless `BEPINEX_ZIP` points at a local copy;
+The script uses the cached BepInEx ZIP when present and downloads it otherwise.
+Use `-BepInExZip` or `BEPINEX_ZIP` to supply a different local copy.
 `SKIP_BUNDLE=1` (or `-SkipBundle`) builds the plugin-only and Thunderstore ZIPs. Use a separate output directory for this mode. A caller-provided archive
 **must** be pinned with `-BepInExSha256`/`BEPINEX_SHA256`; the script refuses to
 build otherwise (`-AllowUnpinnedBepInEx` / `ALLOW_UNPINNED_BEPINEX=1` exists only
@@ -160,10 +164,11 @@ runtime log omits them.
 
 ## 4. Commit, tag, push
 
-Tag the commit that contains the release, not an earlier one:
+Stage the reviewed release files before committing and tagging.
 
 ```bash
-git add -A && git commit -m "release: vX.Y.Z"
+git diff --cached --check
+git commit -m "release: vX.Y.Z"
 git tag -a vX.Y.Z -m "Silksong Co-op Mod vX.Y.Z — <one-line summary>"
 git push origin master
 git push origin vX.Y.Z
@@ -177,11 +182,6 @@ The `v*` tag triggers its own workflow run; check both runs before publishing.
 The release body is the `CHANGELOG` section for this version:
 
 ```bash
-V=X.Y.Z
-awk -v v="$V" 'index($0,"## [" v "]")==1 {f=1} f && /^## \[/ && index($0,"## [" v "]")!=1 {exit} f' \
-  CHANGELOG.md > /tmp/notes.md
-
-# PowerShell alternative (same section, written to dist/<version>/release-notes.md):
 pwsh ./scripts/release-notes.ps1 -Version X.Y.Z -OutputPath dist/X.Y.Z/release-notes.md
 
 gh release create vX.Y.Z \
@@ -190,12 +190,13 @@ gh release create vX.Y.Z \
   dist/SilksongCoop_vX.Y.Z_Thunderstore.zip \
   dist/SilksongCoop_vX.Y.Z_SHA256SUMS.txt \
   --title "Silksong Co-op Mod vX.Y.Z — <headline>" \
-  --notes-file /tmp/notes.md
+  --notes-file dist/X.Y.Z/release-notes.md
 ```
 
 For a beta, add `--prerelease` and use a prerelease tag such as
 `vX.Y.Z-beta.1`; the plugin and archive version remain numeric `X.Y.Z`.
-`gh release create` publishes immediately and marks a stable release as *Latest*.
+`gh release create` publishes immediately. Pass `--latest` when promoting a
+stable release to *Latest*.
 Add `--draft` first if the notes need review, then
 `gh release edit vX.Y.Z --draft=false`.
 
@@ -221,4 +222,4 @@ a local file can differ from the uploaded asset.
 | `dotnet: command not found` | per-user SDK: `export PATH="$HOME/.dotnet:$PATH"` |
 | `release create` returns 403 / `Resource not accessible by personal access token` | token lacks **Contents: Read and write** |
 | Release published without assets | assets are uploaded separately — pass them on the `gh release create` command line |
-| CI red on `master` after tagging | delete the tag (`git push --delete origin vX.Y.Z`) and the release before re-tagging; do not move a published tag |
+| CI red on `master` after tagging | Fix and test the commit before publishing. If the tag already has a published release, use a new version for the fix. |

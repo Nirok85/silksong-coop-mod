@@ -1,6 +1,23 @@
 # Changelog
 
-## [Unreleased]
+## [4.0.3] - 2026-11-29 (beta.1)
+
+- [Protocol v14](docs/protocol-v14.md) adds an ordered World catch-up marker after the initial quest and world replay. Update all peers together.
+- Replay guest quest flags and bench checkpoints for late joiners. Wait for the tool and crest manager before completing the initial inventory.
+- Retain item discoveries during transport backpressure and compare desync checksums with every peer in the same scene.
+- Preserve inventory transaction IDs across same-save reconnects. Recover unconfirmed wallet transactions without double credit, and extend world catch-up while quest or world replay makes progress.
+- Limit queued packets during load. Retry refused vitals and world updates, and wait for world objects to load before applying pending state.
+- Preserve pickup context on exceptions and remove partially created remote clones. Redact more room-code formats, bound diagnostic log reads and give exports unique filenames.
+- Local testing with two game clients on Windows verified UDP readiness, inventory sync and wallet recovery after reconnect. Live Steam P2P remains pending.
+- Install the same build on every peer. To roll back, reinstall v4.0.1 on every peer and use the corresponding save backup if needed.
+
+## [4.0.2] (unreleased)
+
+- Development builds use [protocol v13](docs/protocol-v13.md). Update all peers together. v13 adds the origin scene to world-event packets and keeps deferred currency transactions in arrival order across save loading.
+- Identify mask and silk spool pickups when the source is available. Replay inventory, quest changes and lifecycle state after temporary send failures or same-save reconnects.
+- Validate mandatory game bindings before installing Harmony patches. Route menu connections through the asynchronous session lifecycle, wait for Steam lobby confirmation and honor remapped key hints.
+- Fix spectator camera toggling, recent-connection list updates and diagnostic redaction for recently departed peers and small UDP identifiers.
+- Merge legacy fragment totals and identified pickups without double credit. Wait for ordered Currency and Death catch-up markers before reporting readiness. Remove Steam display names from new mod log messages and redact legacy peer messages during export.
 
 ## [4.0.1] - 2026-11-22
 

@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using SilksongCoop.Core.Progression;
 using Xunit;
 
@@ -5,6 +7,41 @@ namespace SilksongCoop.Tests.State
 {
     public class FragmentProgressTests
     {
+        [Theory]
+        [InlineData(0, 5, 40)]
+        [InlineData(65, 5, 40)]
+        [InlineData(4, -1, 40)]
+        [InlineData(4, 5, 4)]
+        [InlineData(4, 0, int.MaxValue)]
+        public void AcquisitionGroupsRejectInvalidBounds(int units, int starting, int maximum)
+        {
+            Assert.Throws<ArgumentOutOfRangeException>(() => new FragmentAcquisitions(units, starting, maximum));
+        }
+
+        [Fact]
+        public void FragmentKeysReturnAReadOnlySnapshot()
+        {
+            var fragments = new FragmentAcquisitions(4, 5, 8);
+            Assert.True(fragments.Record(1));
+            var snapshot = fragments.Keys;
+            Assert.Throws<NotSupportedException>(() => ((IList<ulong>)snapshot)[0] = 0);
+            Assert.True(fragments.Record(2));
+            Assert.Single(snapshot);
+            Assert.Equal(2, fragments.Keys.Count);
+            fragments.Clear();
+            Assert.Empty(fragments.Keys);
+        }
+
+        [Theory]
+        [InlineData(39, 1)]
+        [InlineData(40, 0)]
+        public void CompletedUpgradesCountsOnlyIncreasesWithinTheMaximum(int earned, int completed)
+        {
+            Assert.True(FragmentProgress.TryApply(ref earned, 0, 8, 4, earned, earned, 40, out var update));
+            Assert.Equal(40, update.Maximum);
+            Assert.Equal(completed, update.CompletedUpgrades);
+        }
+
         [Theory]
         [InlineData(true)]
         [InlineData(false)]

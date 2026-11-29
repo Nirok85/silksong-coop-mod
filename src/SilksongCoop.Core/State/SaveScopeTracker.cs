@@ -39,12 +39,12 @@ namespace SilksongCoop.Core.State
             // (or a different profile id) replaces the known save.
             bool playerDataChanged = _playerData != null && playerData != null &&
                                      !ReferenceEquals(_playerData, playerData);
-            bool changed = _initialized &&
-                           (_profileId != profileId || playerDataChanged);
+            bool profileChanged = _initialized && _profileId != profileId;
+            bool changed = _initialized && (profileChanged || playerDataChanged);
 
             _initialized = true;
             _profileId = profileId;
-            if (playerData != null)
+            if (profileChanged || playerData != null)
                 _playerData = playerData;
 
             return changed;

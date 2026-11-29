@@ -303,7 +303,8 @@ namespace SilksongCoop.Core.Protocol
         /// </summary>
         public static bool ValidateWorldEvent(WorldEventPacket packet)
         {
-            if (packet.ObjectKey == 0)
+            if (packet.ObjectKey == 0 || string.IsNullOrWhiteSpace(packet.OriginScene) ||
+                packet.OriginScene.Length > 256 || System.Text.Encoding.UTF8.GetByteCount(packet.OriginScene) > 400)
                 return false;
 
             if (!IsDefined(packet.EventType))

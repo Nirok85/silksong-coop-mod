@@ -147,6 +147,9 @@ namespace SilksongCoop.Mod.Networking
             _failedReliablePeers.Remove(peer);
         }
 
+        internal int GetReliableBacklog(NetworkPeerId peer) =>
+            _pendingReliable.TryGetValue(new CSteamID(peer.Value), out var queue) ? queue.Count : 0;
+
         internal void FailReliablePeer(NetworkPeerId peer) =>
             _failedReliablePeers.Add(new CSteamID(peer.Value));
 

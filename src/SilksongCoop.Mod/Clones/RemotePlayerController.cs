@@ -573,7 +573,7 @@ namespace SilksongCoop.Mod.Clones
                 if (Time.unscaledTime >= _nextUpdateWarningAt)
                 {
                     _nextUpdateWarningAt = Time.unscaledTime + 5f;
-                    SilksongCoopPlugin.LogWarn($"[RemotePlayerController] Update error for peer {_peerId}: {ex.Message}");
+                    SilksongCoopPlugin.LogWarn($"[RemotePlayerController] Update error for peer {_peerId.Value}: {ex.Message}");
                 }
             }
         }
@@ -592,13 +592,13 @@ namespace SilksongCoop.Mod.Clones
                     {
                         _animator.Library = heroAnimator.Library;
                         SetAnimationLibrary(heroAnimator.Library);
-                        SilksongCoopPlugin.LogInfo($"[RemotePlayerController] Animation library bound for peer {_peerId}");
+                        SilksongCoopPlugin.LogInfo($"[RemotePlayerController] Animation library bound for peer {_peerId.Value}");
                     }
 
                     if (_sprite != null && _sprite.Collection == null && heroAnimator.Sprite != null)
                     {
                         _sprite.SetSprite(heroAnimator.Sprite.Collection, heroAnimator.Sprite.spriteId);
-                        SilksongCoopPlugin.LogInfo($"[RemotePlayerController] Sprite collection set for peer {_peerId}");
+                        SilksongCoopPlugin.LogInfo($"[RemotePlayerController] Sprite collection set for peer {_peerId.Value}");
                         _paletteSwap?.ApplyPaletteSwap();
                     }
                 }

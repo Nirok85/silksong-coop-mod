@@ -7,6 +7,8 @@ using SilksongCoop.Core.Protocol.Packets;
 
 namespace SilksongCoop.Core.State
 {
+    public enum UnlockResult { Applied, Retry, Rejected }
+
     /// <summary>
     /// Synchronizes item unlocks, crests, and tool loadouts between co-op peers with duplicate detection.
     /// </summary>
@@ -14,7 +16,9 @@ namespace SilksongCoop.Core.State
     {
         #region Fields
 
-        private readonly HashSet<string> _unlockedItems = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, (ItemCategory Category, Guid Transaction)> _unlockedItems = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, (ItemCategory Category, Guid Transaction)> _snapshotTransactions = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _pendingLocalItems = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<Guid> _processedTransactions = new HashSet<Guid>();
         private readonly Queue<Guid> _transactionOrder = new Queue<Guid>();
 
@@ -50,7 +54,7 @@ namespace SilksongCoop.Core.State
             {
                 lock (_syncLock)
                 {
-                    return new List<string>(_unlockedItems);
+                    return new List<string>(_unlockedItems.Keys);
                 }
             }
         }
@@ -131,6 +135,16 @@ namespace SilksongCoop.Core.State
         /// </summary>
         public Func<string, ItemCategory, bool>? RemoteItemApplier { get; set; }
 
+        /// <summary>Applies an unlock with an explicit terminal rejection result.</summary>
+        public Func<string, ItemCategory, UnlockResult>? RemoteItemResultApplier { get; set; }
+
+        /// <summary>
+        /// Optional outgoing transport sender/queue hook. Return false if the unlock could
+        /// neither be sent nor queued for retry; local unlock state is rolled back so a
+        /// subsequent discovery attempt is not dropped.
+        /// </summary>
+        public Func<NetworkPeerId?, ItemUnlockPacket, bool>? OutgoingItemUnlockSender { get; set; }
+
 
         /// <summary>
         /// Handles a local item discovery by numeric ID.
@@ -161,29 +175,24 @@ namespace SilksongCoop.Core.State
                 if (string.IsNullOrWhiteSpace(itemId)) return;
                 if (itemId.Length > 256 || Encoding.UTF8.GetByteCount(itemId) > 400) return;
 
-                var tx = transactionId ?? Guid.NewGuid();
-                if (tx == Guid.Empty) return;
-
+                if (transactionId == Guid.Empty) return;
+                Guid tx;
                 uint seq;
                 uint ts = NetworkClock.NowMs;
+                bool addedUnlock;
 
                 lock (_syncLock)
                 {
+                    if (!force && (_unlockedItems.ContainsKey(itemId) || _pendingLocalItems.Contains(itemId))) return;
+                    bool hasSnapshot = _snapshotTransactions.TryGetValue(itemId, out var snapshot) && snapshot.Category == category;
+                    tx = transactionId ?? (!force && hasSnapshot ? snapshot.Transaction : Guid.NewGuid());
                     if (_processedTransactions.Contains(tx)) return;
-                    if (force)
-                    {
-                        _unlockedItems.Add(itemId);
-                    }
-                    else
-                    {
-                        if (!_unlockedItems.Add(itemId)) return;
-                    }
+                    if (!hasSnapshot) _snapshotTransactions[itemId] = (category, tx);
+                    addedUnlock = _pendingLocalItems.Add(itemId);
 
-                    RecordTransaction(tx);
+                    _processedTransactions.Add(tx);
                     seq = ++_sequenceCounter;
                 }
-
-                OnItemUnlocked?.Invoke(itemId, category);
 
                 var packet = new ItemUnlockPacket
                 {
@@ -194,6 +203,33 @@ namespace SilksongCoop.Core.State
                     Timestamp = ts
                 };
 
+                var sender = OutgoingItemUnlockSender;
+                if (sender != null)
+                {
+                    if (!TrySubmit(sender, null, packet))
+                    {
+                        lock (_syncLock)
+                        {
+                            if (addedUnlock) _pendingLocalItems.Remove(itemId);
+                            _processedTransactions.Remove(tx);
+                        }
+                        return;
+                    }
+
+                    lock (_syncLock)
+                    {
+                        CommitLocalItem(itemId, category, tx, addedUnlock);
+                    }
+                    OnItemUnlocked?.Invoke(itemId, category);
+                    OnOutgoingItemUnlockPacket?.Invoke(packet);
+                    return;
+                }
+
+                lock (_syncLock)
+                {
+                    CommitLocalItem(itemId, category, tx, addedUnlock);
+                }
+                OnItemUnlocked?.Invoke(itemId, category);
                 OnOutgoingPeerItemUnlockPacket?.Invoke(null, packet);
                 OnOutgoingItemUnlockPacket?.Invoke(packet);
             }
@@ -206,6 +242,46 @@ namespace SilksongCoop.Core.State
         public void OnLocalInitialItemDiscovered(string itemId, ItemCategory category, Guid? transactionId = null)
         {
             OnLocalItemDiscovered(itemId, category, transactionId, force: true);
+        }
+
+        /// <summary>Retains an unlock's wire identity across reconnects to the same loaded save.</summary>
+        public Guid GetOrCreateSnapshotTransaction(string itemId, ItemCategory category)
+        {
+            lock (_syncLock)
+            {
+                if (_snapshotTransactions.TryGetValue(itemId, out var snapshot) && snapshot.Category == category)
+                    return snapshot.Transaction;
+
+                var transaction = _unlockedItems.TryGetValue(itemId, out var item) && item.Category == category
+                    ? item.Transaction : Guid.NewGuid();
+                _snapshotTransactions[itemId] = (category, transaction);
+                return transaction;
+            }
+        }
+
+        public void ClearSnapshotTransactions()
+        {
+            lock (_syncLock)
+                _snapshotTransactions.Clear();
+        }
+
+        private void CommitLocalItem(string itemId, ItemCategory category, Guid transactionId, bool ownsReservation)
+        {
+            if (!_processedTransactions.Contains(transactionId)) return;
+            if (ownsReservation) _pendingLocalItems.Remove(itemId);
+            _unlockedItems[itemId] = (category, transactionId);
+            RecordTransactionOrder(transactionId);
+        }
+
+        private static bool TrySubmit(Func<NetworkPeerId?, ItemUnlockPacket, bool> sender,
+            NetworkPeerId? peer, ItemUnlockPacket packet)
+        {
+            try { return sender(peer, packet); }
+            catch (Exception ex)
+            {
+                Log($"[InventorySyncService] Unlock submission failed: {ex.Message}");
+                return false;
+            }
         }
 
         /// <summary>
@@ -233,7 +309,6 @@ namespace SilksongCoop.Core.State
                     if (_processedCounterTransactions.Contains(tx)) return;
 
                     _processedCounterTransactions.Add(tx);
-                    RecordCounterTransactionOrder(tx);
                     seq = ++_sequenceCounter;
                 }
 
@@ -246,6 +321,32 @@ namespace SilksongCoop.Core.State
                     Timestamp = ts
                 };
 
+                var sender = OutgoingItemUnlockSender;
+                if (sender != null)
+                {
+                    if (!TrySubmit(sender, null, packet))
+                    {
+                        lock (_syncLock)
+                        {
+                            _processedCounterTransactions.Remove(tx);
+                        }
+                        return;
+                    }
+
+                    lock (_syncLock)
+                    {
+                        if (_processedCounterTransactions.Contains(tx))
+                            RecordCounterTransactionOrder(tx);
+                    }
+                    OnOutgoingItemUnlockPacket?.Invoke(packet);
+                    return;
+                }
+
+                lock (_syncLock)
+                {
+                    if (_processedCounterTransactions.Contains(tx))
+                        RecordCounterTransactionOrder(tx);
+                }
                 OnOutgoingPeerItemUnlockPacket?.Invoke(null, packet);
                 OnOutgoingItemUnlockPacket?.Invoke(packet);
             }
@@ -288,8 +389,6 @@ namespace SilksongCoop.Core.State
             bool isCounter = IsCounterItemId(packet.ItemId);
             lock (_syncLock)
             {
-                MarkItemKnownByPeerLocked(sender, packet.ItemId);
-
                 uint sequence = packet.Header.TickSequence;
                 bool hasSequence = _counterSequences.TryGetValue(sender, out uint previousSequence);
                 bool legacyCounter = isCounter && sequence == 0 && !hasSequence;
@@ -317,32 +416,39 @@ namespace SilksongCoop.Core.State
                 }
 
                 var transactionSet = isCounter ? _processedCounterTransactions : _processedTransactions;
-                if (!transactionSet.Add(packet.TransactionId))
-                {
-                    return true; // Duplicate transaction (retransmit/echo drop)
-                }
-
                 // For regular items, if already committed and unlocked, record order and return
-                if (!isCounter && _unlockedItems.Contains(packet.ItemId))
+                if (!isCounter && _unlockedItems.TryGetValue(packet.ItemId, out var knownItem))
                 {
-                    RecordTransactionOrder(packet.TransactionId);
+                    if (knownItem.Category == packet.Category) MarkItemKnownByPeerLocked(sender, packet.ItemId);
+                    RecordTransaction(packet.TransactionId);
                     return true;
                 }
 
+                if (!transactionSet.Add(packet.TransactionId)) return true; // Duplicate transaction (retransmit/echo drop)
+
                 var applier = RemoteItemApplier;
+                var resultApplier = RemoteItemResultApplier;
                 try
                 {
                     // Defect 9: Dispatch handlers atomically before committing to _unlockedItems.
                     // If a handler throws (e.g. PlayerData.instance is null during scene loading),
                     // the transaction is rolled back and _unlockedItems is never dirtied,
                     // allowing concurrent or subsequent retries to succeed without losing unlocks.
-                    if (applier != null)
+                    if (resultApplier != null || applier != null)
                     {
-                        if (!applier(packet.ItemId, packet.Category))
+                        var result = resultApplier?.Invoke(packet.ItemId, packet.Category)
+                            ?? (applier!(packet.ItemId, packet.Category) ? UnlockResult.Applied : UnlockResult.Retry);
+                        if (result != UnlockResult.Applied)
                         {
                             transactionSet.Remove(packet.TransactionId);
-                            if (isCounter) _pendingCounterApplications[sender] = (sequence, packet.TransactionId);
-                            return false;
+                            if (isCounter)
+                            {
+                                if (result == UnlockResult.Retry)
+                                    _pendingCounterApplications[sender] = (sequence, packet.TransactionId);
+                                else
+                                    _pendingCounterApplications.Remove(sender);
+                            }
+                            return result == UnlockResult.Rejected;
                         }
                     }
                     else
@@ -359,6 +465,7 @@ namespace SilksongCoop.Core.State
                     return false;
                 }
 
+                MarkItemKnownByPeerLocked(sender, packet.ItemId);
                 if (isCounter)
                 {
                     _pendingCounterApplications.Remove(sender);
@@ -368,12 +475,12 @@ namespace SilksongCoop.Core.State
                 }
                 else
                 {
-                    _unlockedItems.Add(packet.ItemId);
+                    _unlockedItems[packet.ItemId] = (packet.Category, packet.TransactionId);
                     RecordTransactionOrder(packet.TransactionId);
                 }
 
                 // Observers must not roll back an already successful game mutation.
-                if (applier != null)
+                if (resultApplier != null || applier != null)
                 {
                     NotifyObservers(OnItemUnlocked, packet);
                     NotifyObservers(OnRemoteItemUnlocked, packet);
@@ -497,10 +604,10 @@ namespace SilksongCoop.Core.State
         public void BroadcastInitialInventory(NetworkPeerId? targetPeer = null, int maxBatchSize = 20)
         {
             if (maxBatchSize <= 0) maxBatchSize = 20;
-            List<string> items;
+            List<KeyValuePair<string, (ItemCategory Category, Guid Transaction)>> items;
             lock (_syncLock)
             {
-                items = new List<string>(_unlockedItems);
+                items = new List<KeyValuePair<string, (ItemCategory Category, Guid Transaction)>>(_unlockedItems);
             }
 
             for (int i = 0; i < items.Count; i += maxBatchSize)
@@ -508,31 +615,45 @@ namespace SilksongCoop.Core.State
                 int count = Math.Min(maxBatchSize, items.Count - i);
                 for (int j = 0; j < count; j++)
                 {
-                    string itemId = items[i + j];
+                    var item = items[i + j];
+                    string itemId = item.Key;
                     if (targetPeer.HasValue && HasPeerReceivedItem(targetPeer.Value, itemId))
                         continue;
 
-                    var tx = Guid.NewGuid();
+                    var tx = item.Value.Transaction;
                     uint seq;
                     uint ts = NetworkClock.NowMs;
                     lock (_syncLock)
                     {
                         seq = ++_sequenceCounter;
-                        RecordTransaction(tx);
-                        if (targetPeer.HasValue)
-                            MarkItemKnownByPeerLocked(targetPeer.Value, itemId);
                     }
 
                     var packet = new ItemUnlockPacket
                     {
                         Header = new PacketHeader(PacketType.ItemUnlockSync, 3, seq, ts),
                         ItemId = itemId,
-                        Category = ItemCategory.Ability,
+                        Category = item.Value.Category,
                         TransactionId = tx,
                         Timestamp = ts
                     };
 
-                    OnOutgoingPeerItemUnlockPacket?.Invoke(targetPeer, packet);
+                    var sender = OutgoingItemUnlockSender;
+                    if (sender != null)
+                    {
+                        if (!TrySubmit(sender, targetPeer, packet))
+                            continue;
+                    }
+                    else
+                    {
+                        OnOutgoingPeerItemUnlockPacket?.Invoke(targetPeer, packet);
+                    }
+
+                    lock (_syncLock)
+                    {
+                        RecordTransaction(tx);
+                        if (targetPeer.HasValue)
+                            MarkItemKnownByPeerLocked(targetPeer.Value, itemId);
+                    }
                     if (!targetPeer.HasValue)
                         OnOutgoingItemUnlockPacket?.Invoke(packet);
                 }
@@ -548,7 +669,7 @@ namespace SilksongCoop.Core.State
             List<string> items;
             lock (_syncLock)
             {
-                items = new List<string>(_unlockedItems);
+                items = new List<string>(_unlockedItems.Keys);
             }
 
             var batches = new List<IReadOnlyList<string>>();
@@ -574,6 +695,7 @@ namespace SilksongCoop.Core.State
             lock (_syncLock)
             {
                 _unlockedItems.Clear();
+                _pendingLocalItems.Clear();
                 _processedTransactions.Clear();
                 _transactionOrder.Clear();
                 _processedCounterTransactions.Clear();
@@ -629,7 +751,7 @@ namespace SilksongCoop.Core.State
             if (string.IsNullOrWhiteSpace(itemId)) return false;
             lock (_syncLock)
             {
-                return _unlockedItems.Contains(itemId);
+                return _unlockedItems.ContainsKey(itemId);
             }
         }
 
@@ -656,8 +778,7 @@ namespace SilksongCoop.Core.State
 
         private void RecordTransaction(Guid transactionId)
         {
-            _processedTransactions.Add(transactionId);
-            RecordTransactionOrder(transactionId);
+            if (_processedTransactions.Add(transactionId)) RecordTransactionOrder(transactionId);
         }
 
         private void RecordTransactionOrder(Guid transactionId)

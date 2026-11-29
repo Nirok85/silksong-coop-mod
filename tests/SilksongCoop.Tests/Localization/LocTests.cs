@@ -130,5 +130,15 @@ namespace SilksongCoop.Tests.Localization
             Loc.SetLanguage(CoopLanguage.English, systemIsRussian: true);
             Assert.Equal("STATUS", Loc.T("STATUS"));
         }
+
+        [Fact]
+        public void Translate_RussianUdpRoomLabels_AreTranslated()
+        {
+            Assert.Equal("СОЗДАТЬ КОМНАТУ UDP", Loc.Translate(CoopLanguage.Russian, "HOST  UDP  (Room Code)"));
+            Assert.Equal(
+                "Лучше всего работает через Radmin VPN или локальную сеть. Передайте напарнику полный код комнаты.",
+                Loc.Translate(CoopLanguage.Russian, "Best with Radmin VPN or LAN. Share the full room code with your partner."));
+            Assert.Equal("Код комнаты", Loc.Translate(CoopLanguage.Russian, "Room Code"));
+        }
     }
 }

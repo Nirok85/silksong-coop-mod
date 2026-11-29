@@ -75,6 +75,14 @@ internal static class PickupChecks
         original = WorldObjectKey.ComputeFresh(prop);
         prop.SiblingIndex = 1;
         check(original != WorldObjectKey.ComputeFresh(prop), "fresh hierarchy key sees a sibling change");
+
+        var ancestor = new Transform { name = "ancestor", gameObject = { scene = sceneA } };
+        var child = new Transform { name = "child", parent = ancestor, gameObject = { scene = sceneA } };
+        ulong cachedChild = WorldObjectKey.Compute(child);
+        ancestor.name = "ancestor-renamed";
+        check(cachedChild != WorldObjectKey.Compute(child), "cached hierarchy key sees an ancestor rename");
+        check(WorldObjectKey.Compute(child) == WorldObjectKey.ComputeFresh(child),
+            "cached hierarchy key matches fresh key after ancestor rename");
     }
 
     private static CurrencyObjectBase Drop(Scene scene)

@@ -63,6 +63,16 @@ namespace SilksongCoop.Tests.State
         }
 
         [Fact]
+        public void SwitchingSlotsWhilePlayerDataLoads_ReportsOneChange()
+        {
+            var tracker = new SaveScopeTracker();
+
+            Assert.False(tracker.Observe(1, new object()));
+            Assert.True(tracker.Observe(2, null));
+            Assert.False(tracker.Observe(2, new object()));
+        }
+
+        [Fact]
         public void Reset_ForgetsTheScope()
         {
             var tracker = new SaveScopeTracker();

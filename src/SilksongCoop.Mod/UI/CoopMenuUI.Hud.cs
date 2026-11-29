@@ -38,12 +38,14 @@ namespace SilksongCoop.Mod.UI
             SessionStatus status = _sessionState?.Status ?? SessionStatus.Disconnected;
             NetworkPeerId? peerId = _sessionState?.RemotePeerId;
             int rtt = _sessionState?.RoundTripTimeMs ?? 0;
+            string menuKey = GetMenuKeyLabel();
 
             bool identityChanged = !_watermarkInitialized ||
                                    connected != _watermarkConnected ||
                                    status != _watermarkStatus ||
                                    peerId != _watermarkPeerId ||
-                                   rtt != _watermarkRtt;
+                                   rtt != _watermarkRtt ||
+                                   !string.Equals(menuKey, _watermarkMenuKey, StringComparison.Ordinal);
 
             if (!identityChanged && now < _nextWatermarkRefreshTime) return;
 
@@ -52,6 +54,7 @@ namespace SilksongCoop.Mod.UI
             _watermarkStatus = status;
             _watermarkPeerId = peerId;
             _watermarkRtt = rtt;
+            _watermarkMenuKey = menuKey;
             _nextWatermarkRefreshTime = now + WatermarkRefreshInterval;
 
             if (connected)
@@ -60,7 +63,7 @@ namespace SilksongCoop.Mod.UI
                     ? peerId.Value.DisplayName
                     : Loc.T("Partner");
                 string quality = rtt <= 0 ? "–" : rtt < 50 ? "●" : rtt < 150 ? "◐" : "○";
-                _watermarkText = $"[F10] Co-op  {quality} {peerName}  {(rtt > 0 ? $"{rtt}ms" : Loc.T("n/a"))}";
+                _watermarkText = $"[{menuKey}] Co-op  {quality} {peerName}  {(rtt > 0 ? $"{rtt}ms" : Loc.T("n/a"))}";
                 _watermarkColor = rtt <= 0 ? SilksongSkin.TextCream : rtt < 50 ? SilksongSkin.GreenOk : rtt < 150 ? SilksongSkin.YellowWarn : SilksongSkin.RedError;
             }
             else if (status == SessionStatus.Hosting)
@@ -70,12 +73,12 @@ namespace SilksongCoop.Mod.UI
             }
             else if (status == SessionStatus.Connecting)
             {
-                _watermarkText = $"[F10] {Loc.T("Connecting...")}";
+                _watermarkText = $"[{menuKey}] {Loc.T("Connecting...")}";
                 _watermarkColor = SilksongSkin.BlueInfo;
             }
             else
             {
-                _watermarkText = "[F10] Silksong Co-op";
+                _watermarkText = $"[{menuKey}] Silksong Co-op";
                 _watermarkColor = SilksongSkin.TextCream;
             }
         }

@@ -1,10 +1,12 @@
 using System;
+using System.Net;
 using SilksongCoop.Core.Localization;
 using SilksongCoop.Core.Networking;
 using SilksongCoop.Core.State;
 using SilksongCoop.Mod;
 using SilksongCoop.Mod.Diagnostics;
 using SilksongCoop.Mod.Networking;
+using SilksongCoop.Mod.Services;
 using SilksongCoop.Mod.Settings;
 using UnityEngine;
 
@@ -26,6 +28,7 @@ namespace SilksongCoop.Mod.UI
         private LiteNetLibTransport? _udpTransport;
         private KeybindManager? _keybinds;
         private QualityPresetManager? _qualityPresets;
+        private ISessionLifecycle? _sessionLifecycle;
         private GUISkin? _skin;
 
         private GUISkin Skin => _skin ?? throw new InvalidOperationException("Skin not initialized");
@@ -66,12 +69,19 @@ namespace SilksongCoop.Mod.UI
         private SessionStatus _watermarkStatus;
         private NetworkPeerId? _watermarkPeerId;
         private int _watermarkRtt;
+        private string _watermarkMenuKey = "F10";
 
         // Disconnect confirmation
         private bool _showDisconnectConfirm = false;
 
         // First-run guide; persisted through the [UI] OnboardingCompleted config.
         private bool _showOnboarding = true;
+
+        // Session lifecycle tracking for async DNS join and async Steam lobby creation.
+        private bool _expectingSteamHostAttempt;
+        private long _pendingSteamHostAttemptId;
+        private long _reportedStartedAttemptId;
+        private long _reportedFailedAttemptId;
 
         // Independent scroll positions so a long Settings tab does not push the
         // Disconnect button out of the fixed-size window.
@@ -134,10 +144,13 @@ namespace SilksongCoop.Mod.UI
             _udpTransport = udpTransport;
             _keybinds = keybinds;
             _qualityPresets = qualityPresets;
+            _watermarkMenuKey = GetMenuKeyLabel();
+            _watermarkText = $"[{_watermarkMenuKey}] Silksong Co-op";
             _diagnosticsOverlay = new DiagnosticsOverlay(
                 _diagnostics,
                 () => SilksongCoopPlugin.Instance?.CurrentTickHz ?? 0f,
-                BuildPeerDiagnostics);
+                BuildPeerDiagnostics,
+                GetDiagnosticsKeyLabel);
 
             // Issue #2.6: connection targets used to be written to the Windows registry
             // (PlayerPrefs) unconditionally, with no way to opt out.
@@ -145,6 +158,105 @@ namespace SilksongCoop.Mod.UI
 
             // Only show the first-run card until the player dismisses it once.
             _showOnboarding = !(SilksongCoopPlugin.Instance?.OnboardingCompletedConfig?.Value ?? true);
+
+            BindSessionLifecycle(SilksongCoopPlugin.Instance?.SessionLifecycle);
+        }
+
+        private void OnDestroy()
+        {
+            BindSessionLifecycle(null);
+        }
+
+        private string GetMenuKeyLabel() => _keybinds?.GetKeyLabel(KeybindManager.ToggleMenu, "F10") ?? "F10";
+        private string GetDiagnosticsKeyLabel() => _keybinds?.GetKeyLabel(KeybindManager.ToggleDiagnostics, "F11") ?? "F11";
+
+        private ISessionLifecycle? EnsureSessionLifecycle(SilksongCoopPlugin plugin)
+        {
+            var lifecycle = plugin.SessionLifecycle;
+            if (!ReferenceEquals(lifecycle, _sessionLifecycle))
+            {
+                BindSessionLifecycle(lifecycle);
+            }
+            return _sessionLifecycle;
+        }
+
+        private void BindSessionLifecycle(ISessionLifecycle? lifecycle)
+        {
+            if (ReferenceEquals(_sessionLifecycle, lifecycle)) return;
+            if (_sessionLifecycle != null)
+            {
+                _sessionLifecycle.AttemptChanged -= OnAttemptChanged;
+            }
+            _sessionLifecycle = lifecycle;
+            if (_sessionLifecycle != null)
+            {
+                _sessionLifecycle.AttemptChanged += OnAttemptChanged;
+            }
+        }
+
+        private void OnAttemptChanged(SessionAttempt attempt)
+        {
+            if (attempt.Id == 0) return;
+
+            switch (attempt.Stage)
+            {
+                case SessionAttemptStage.Hosting:
+                    if (_expectingSteamHostAttempt || attempt.Id == _pendingSteamHostAttemptId)
+                    {
+                        _pendingSteamHostAttemptId = 0;
+                        _reportedStartedAttemptId = attempt.Id;
+                        _currentRoomCode = "";
+                        _currentHostAddress = "";
+                        _diagnostics.OnSessionStarted();
+                        _toasts.ShowSuccess(Loc.T("Steam lobby created — use Invite Friends"));
+                        _activeTab = Tab.Status;
+                    }
+                    break;
+
+                case SessionAttemptStage.Connecting:
+                    if (_reportedStartedAttemptId != attempt.Id)
+                    {
+                        _reportedStartedAttemptId = attempt.Id;
+                        if (!string.IsNullOrWhiteSpace(attempt.Address))
+                        {
+                            _history.Add(attempt.Address!);
+                        }
+                        _currentRoomCode = "";
+                        _currentHostAddress = "";
+                        bool isSteam = IsSteamLobbyTarget(attempt.Address ?? "");
+                        _toasts.ShowInfo(isSteam
+                            ? Loc.T("Joining Steam Lobby {0}...", attempt.Address ?? "")
+                            : Loc.T("Connecting..."));
+                        _activeTab = Tab.Status;
+                    }
+                    break;
+
+                case SessionAttemptStage.Failed:
+                    if (_reportedFailedAttemptId != attempt.Id)
+                    {
+                        _reportedFailedAttemptId = attempt.Id;
+                        string error = string.IsNullOrWhiteSpace(attempt.Error)
+                            ? Loc.T("Unknown")
+                            : attempt.Error!;
+                        if (_expectingSteamHostAttempt || attempt.Id == _pendingSteamHostAttemptId)
+                        {
+                            _pendingSteamHostAttemptId = 0;
+                            _toasts.ShowError(Loc.T("Steam host failed: {0}", error));
+                        }
+                        else
+                        {
+                            _toasts.ShowError(Loc.T("Join error: {0}", error));
+                        }
+                    }
+                    break;
+
+                case SessionAttemptStage.Cancelled:
+                    if (attempt.Id == _pendingSteamHostAttemptId)
+                    {
+                        _pendingSteamHostAttemptId = 0;
+                    }
+                    break;
+            }
         }
 
         private static PeerDiagnosticsSnapshot _cachedPeerSnapshot;
@@ -221,7 +333,7 @@ namespace SilksongCoop.Mod.UI
                 {
                     _diagnosticsOverlay.IsVisible = !_diagnosticsOverlay.IsVisible;
                     _toasts.ShowInfo(_diagnosticsOverlay.IsVisible
-                        ? Loc.T("Network diagnostics: ON (F10 - co-op menu)")
+                        ? Loc.T("Network diagnostics: ON ({0} - co-op menu)", GetMenuKeyLabel())
                         : Loc.T("Network diagnostics: OFF"));
                 }
             }
@@ -493,9 +605,9 @@ namespace SilksongCoop.Mod.UI
                     return;
                 }
 
-                plugin.CancelReconnect();
+                var lifecycle = EnsureSessionLifecycle(plugin);
                 _udpTransport = plugin.UdpTransport;
-                if (_udpTransport == null)
+                if (_udpTransport == null || lifecycle == null)
                 {
                     _toasts.ShowError(Loc.T("UDP transport not available"));
                     return;
@@ -504,32 +616,23 @@ namespace SilksongCoop.Mod.UI
                 // A manually edited config can contain 0/privileged/out-of-range values.
                 // StartHost(0) would bind an ephemeral port while the code advertised port 0.
                 int udpPort = Math.Clamp(plugin.DefaultUdpPortConfig?.Value ?? 7777, 1024, 65535);
-                // Issue #1.1: the 12-character code is a deterministic encoding of IP:port,
-                // so it cannot serve as a shared secret. Append 80 random bits; the host
-                // HMACs the challenge against the full string and direct IP joins fail.
-                string code = RoomCodeCodec.EncodeWithSecret(GetLocalIpAddress(), udpPort);
+                string localIp = GetLocalIpAddress();
+                if (!IPAddress.TryParse(localIp, out var advertisedIp))
+                {
+                    advertisedIp = IPAddress.Loopback;
+                }
 
-                // BUG-B2: arm the HMAC challenge-response — without SetRoomCode the host
-                // silently ran in unauthenticated mode and the room code was never verified.
-                // Issue #1.1: also REQUIRE the code. The code is the shared secret; direct
-                // IP joins that do not know it are rejected instead of silently accepted.
-                _udpTransport.SetRoomCode(code);
-                _udpTransport.RequireRoomCode = true;
-                // Host and client must not share the same peer id: OriginPeerId in world
-                // packets is compared per origin, and two sides using id 1 made every
-                // revision look like it came from the same source.
-                _udpTransport.SetLocalPeerId(1, "Host");
-                plugin.SetActiveTransport(_udpTransport);
-                plugin.PrepareForNewSession();
-                _udpTransport.StartHost(udpPort);
+                var attempt = lifecycle.HostUdp(udpPort, advertisedIp, requireRoomCode: true);
+                if (attempt.Stage == SessionAttemptStage.Failed)
+                {
+                    _reportedFailedAttemptId = attempt.Id;
+                    _toasts.ShowError(Loc.T("Failed to host UDP: {0}", attempt.Error ?? Loc.T("Unknown")));
+                    return;
+                }
 
-                _currentRoomCode = code;
-                _currentHostAddress = $"{GetLocalIpAddress()}:{udpPort}";
+                _currentRoomCode = attempt.Address ?? "";
+                _currentHostAddress = $"{localIp}:{udpPort}";
 
-                _sessionState?.SetHosting(_udpTransport.LocalPeerId, code);
-
-                // Copy the room code (not just IP:port) — it is what the guest needs and
-                // it was previously never shown anywhere in the UI.
                 _diagnostics.OnSessionStarted();
                 _toasts.ShowSuccess(Loc.T("UDP room is ready."));
                 _activeTab = Tab.Status;
@@ -684,9 +787,9 @@ namespace SilksongCoop.Mod.UI
                 var plugin = SilksongCoopPlugin.Instance;
                 if (plugin == null) { _toasts.ShowError(Loc.T("Plugin not initialized")); return; }
 
-                plugin.CancelReconnect();
+                var lifecycle = EnsureSessionLifecycle(plugin);
                 _steamTransport = plugin.SteamTransport;
-                if (_steamTransport == null)
+                if (_steamTransport == null || lifecycle == null)
                 {
                     _toasts.ShowError(Loc.T("Steam transport not available. Ensure Steam is running."));
                     return;
@@ -699,16 +802,32 @@ namespace SilksongCoop.Mod.UI
                     return;
                 }
 
-                plugin.SetActiveTransport(_steamTransport);
-                plugin.PrepareForNewSession();
-                _steamTransport.StartHost();
-                _sessionState?.SetHosting(_steamTransport.LocalPeerId, "Steam-Lobby");
-                _currentRoomCode = "";
-                _currentHostAddress = "";
+                SessionAttempt attempt;
+                _expectingSteamHostAttempt = true;
+                try
+                {
+                    attempt = lifecycle.HostSteam();
+                }
+                finally
+                {
+                    _expectingSteamHostAttempt = false;
+                }
 
-                _diagnostics.OnSessionStarted();
-                _toasts.ShowSuccess(Loc.T("Steam lobby created — use Invite Friends"));
-                _activeTab = Tab.Status;
+                if (attempt.Stage == SessionAttemptStage.Failed)
+                {
+                    if (_reportedFailedAttemptId != attempt.Id || attempt.Id == 0)
+                    {
+                        _reportedFailedAttemptId = attempt.Id;
+                        _toasts.ShowError(Loc.T("Steam host failed: {0}", attempt.Error ?? Loc.T("Unknown")));
+                    }
+                    return;
+                }
+
+                if (attempt.Stage == SessionAttemptStage.CreatingLobby)
+                {
+                    _pendingSteamHostAttemptId = attempt.Id;
+                    _toasts.ShowInfo(Loc.T("Creating Steam lobby..."));
+                }
             }
             catch (Exception ex)
             {
@@ -730,35 +849,29 @@ namespace SilksongCoop.Mod.UI
                 var plugin = SilksongCoopPlugin.Instance;
                 if (plugin == null) { _toasts.ShowError(Loc.T("Plugin not initialized")); return; }
 
-                plugin.CancelReconnect();
+                var lifecycle = EnsureSessionLifecycle(plugin);
                 _udpTransport = plugin.UdpTransport;
-                if (_udpTransport == null) { _toasts.ShowError(Loc.T("UDP transport not available")); return; }
-
-                string connectAddress = addressOrCode.Trim();
-                // BUG-U2: a valid room code may be pasted WITHOUT its "SK-" prefix —
-                // the codec normalizes and decodes it anyway. Only fall back to appending
-                // the default port when the input is NOT a decodable room code; appending
-                // a ":7777" suffix to a bare 12-char code broke Base32 decoding.
-                if (!RoomCodeCodec.TryDecode(connectAddress, out _, out _))
+                if (_udpTransport == null || lifecycle == null)
                 {
-                    if (!connectAddress.Contains(":"))
-                    {
-                        int defaultPort = Math.Clamp(plugin.DefaultUdpPortConfig?.Value ?? 7777, 1024, 65535);
-                        connectAddress = $"{connectAddress}:{defaultPort}";
-                    }
+                    _toasts.ShowError(Loc.T("UDP transport not available"));
+                    return;
                 }
 
-                _udpTransport.SetLocalPeerId(2, "Client");
-                plugin.SetActiveTransport(_udpTransport);
-                plugin.PrepareForNewSession();
-                _udpTransport.Connect(connectAddress);
-                _history.Add(connectAddress);
-                _currentRoomCode = "";
-                _currentHostAddress = "";
+                var attempt = lifecycle.JoinUdp(addressOrCode);
+                if (attempt.Stage == SessionAttemptStage.Failed)
+                {
+                    if (_reportedFailedAttemptId != attempt.Id || attempt.Id == 0)
+                    {
+                        _reportedFailedAttemptId = attempt.Id;
+                        _toasts.ShowError(Loc.T("Join error: {0}", attempt.Error ?? Loc.T("Unknown")));
+                    }
+                    return;
+                }
 
-                _sessionState?.SetConnecting(_udpTransport.LocalPeerId, connectAddress);
-                _toasts.ShowInfo(Loc.T("Connecting..."));
-                _activeTab = Tab.Status;
+                if (attempt.Stage == SessionAttemptStage.ResolvingAddress)
+                {
+                    _toasts.ShowInfo(Loc.T("Resolving host address..."));
+                }
             }
             catch (Exception ex)
             {
@@ -780,29 +893,28 @@ namespace SilksongCoop.Mod.UI
                 var plugin = SilksongCoopPlugin.Instance;
                 if (plugin == null) { _toasts.ShowError(Loc.T("Plugin not initialized")); return; }
 
-                plugin.CancelReconnect();
+                var lifecycle = EnsureSessionLifecycle(plugin);
                 _steamTransport = plugin.SteamTransport;
-                if (_steamTransport == null) { _toasts.ShowError(Loc.T("Steam transport not available")); return; }
+                if (_steamTransport == null || lifecycle == null)
+                {
+                    _toasts.ShowError(Loc.T("Steam transport not available"));
+                    return;
+                }
                 if (!SteamP2PTransport.IsSteamAvailable)
                 {
                     _toasts.ShowError(Loc.T("Steam is offline. Start Steam and try again."));
                     return;
                 }
 
-                string trimmed = lobbyIdString.Trim();
-                plugin.SetActiveTransport(_steamTransport);
-                plugin.PrepareForNewSession();
-                _steamTransport.Connect(trimmed);
-                _history.Add(trimmed);
-
-                if (ulong.TryParse(trimmed, out ulong parsedLobby) && _sessionState != null)
+                var attempt = lifecycle.JoinSteam(lobbyIdString.Trim());
+                if (attempt.Stage == SessionAttemptStage.Failed)
                 {
-                    _sessionState.SteamLobbyId = parsedLobby;
+                    if (_reportedFailedAttemptId != attempt.Id || attempt.Id == 0)
+                    {
+                        _reportedFailedAttemptId = attempt.Id;
+                        _toasts.ShowError(Loc.T("Steam join error: {0}", attempt.Error ?? Loc.T("Unknown")));
+                    }
                 }
-
-                _sessionState?.SetConnecting(_steamTransport.LocalPeerId, trimmed);
-                _toasts.ShowInfo(Loc.T("Joining Steam Lobby {0}...", trimmed));
-                _activeTab = Tab.Status;
             }
             catch (Exception ex)
             {

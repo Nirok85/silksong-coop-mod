@@ -18,6 +18,7 @@ namespace SilksongCoop.Mod.UI
         private const char Separator = '|';
 
         private readonly List<string> _entries = new List<string>(MaxEntries);
+        private IReadOnlyList<string> _snapshot = Array.Empty<string>();
         private bool _loaded;
 
         /// <summary>
@@ -38,12 +39,12 @@ namespace SilksongCoop.Mod.UI
         }
 
         /// <summary>
-        /// Returns the list of recent connection targets, most recent first.
+        /// Returns a read-only snapshot of recent connection targets, most recent first.
         /// </summary>
         public IReadOnlyList<string> GetAll()
         {
             EnsureLoaded();
-            return _entries;
+            return _snapshot;
         }
 
         /// <summary>
@@ -71,6 +72,7 @@ namespace SilksongCoop.Mod.UI
                 _entries.RemoveAt(_entries.Count - 1);
             }
 
+            RebuildSnapshot();
             Save();
         }
 
@@ -80,7 +82,15 @@ namespace SilksongCoop.Mod.UI
         public void Clear()
         {
             _entries.Clear();
+            RebuildSnapshot();
             DeletePersisted();
+        }
+
+        private void RebuildSnapshot()
+        {
+            _snapshot = _entries.Count == 0
+                ? Array.Empty<string>()
+                : Array.AsReadOnly(_entries.ToArray());
         }
 
         private static void DeletePersisted()
@@ -143,6 +153,7 @@ namespace SilksongCoop.Mod.UI
                 var parsed = ParseRawHistory(raw, MaxEntries, MaxTargetLength);
                 _entries.Clear();
                 _entries.AddRange(parsed);
+                RebuildSnapshot();
                 Save();
             }
             catch (Exception ex)

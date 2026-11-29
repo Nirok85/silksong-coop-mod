@@ -72,9 +72,10 @@ namespace SilksongCoop.Core.Progression
             // Negative deltas are native counter resets, not lost acquisitions.
             int total = currentPartial + Math.Max(0, delta);
             int completed = total / unitsPerUpgrade;
+            int previousMaximum = earnedMaximum;
             earnedMaximum = (int)Math.Min((long)earnedMaximum + completed, maxReasonable);
             int maximum = Math.Max(currentMaximum, Math.Max(earnedMaximum, sharedMaximum));
-            update = new FragmentProgressUpdate(maximum, total % unitsPerUpgrade, completed);
+            update = new FragmentProgressUpdate(maximum, total % unitsPerUpgrade, earnedMaximum - previousMaximum);
             return true;
         }
 

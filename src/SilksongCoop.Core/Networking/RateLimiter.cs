@@ -28,10 +28,13 @@ namespace SilksongCoop.Core.Networking
         /// <param name="maxTokens">Maximum tokens per peer (bucket capacity)</param>
         /// <param name="refillRatePerSecond">Tokens added per second</param>
         public RateLimiter(int maxTokens = 1000, int refillRatePerSecond = 100)
+            : this(maxTokens, refillRatePerSecond, static () => Clock.ElapsedTicks) { }
+
+        internal RateLimiter(int maxTokens, int refillRatePerSecond, Func<long> getTimestamp)
         {
             _maxTokens = maxTokens;
-            _refillRate = refillRatePerSecond;
-            _createBucket = _ => new TokenBucket(_maxTokens, _refillRate);
+            _refillRate = Math.Max(0, refillRatePerSecond);
+            _createBucket = _ => new TokenBucket(_maxTokens, _refillRate, getTimestamp);
         }
 
         /// <summary>
@@ -59,8 +62,7 @@ namespace SilksongCoop.Core.Networking
         public int BucketCount => _buckets.Count;
 
         /// <summary>
-        /// Drops every bucket. A bounded endpoint limiter uses this when an attacker has
-        /// created too many source buckets; the reset only affects rate accounting.
+        /// Drops every bucket and resets the associated rate accounting.
         /// </summary>
         public void Clear()
         {
@@ -74,16 +76,18 @@ namespace SilksongCoop.Core.Networking
         {
             private readonly int _maxTokens;
             private readonly int _refillRatePerSecond;
-            private int _tokens;
+            private double _tokens;
             private long _lastRefillTimestamp;
+            private readonly Func<long> _getTimestamp;
             private readonly object _lock = new();
 
-            public TokenBucket(int maxTokens, int refillRatePerSecond)
+            public TokenBucket(int maxTokens, int refillRatePerSecond, Func<long> getTimestamp)
             {
                 _maxTokens = maxTokens;
                 _refillRatePerSecond = refillRatePerSecond;
                 _tokens = maxTokens;
-                _lastRefillTimestamp = Clock.ElapsedTicks;
+                _getTimestamp = getTimestamp;
+                _lastRefillTimestamp = _getTimestamp();
             }
 
             public bool TryConsume()
@@ -92,7 +96,7 @@ namespace SilksongCoop.Core.Networking
                 {
                     Refill();
 
-                    if (_tokens > 0)
+                    if (_tokens >= 1)
                     {
                         _tokens--;
                         return true;
@@ -104,20 +108,14 @@ namespace SilksongCoop.Core.Networking
 
             private void Refill()
             {
-                long currentTimestamp = Clock.ElapsedTicks;
+                long currentTimestamp = _getTimestamp();
                 long elapsedTicks = currentTimestamp - _lastRefillTimestamp;
                 if (elapsedTicks <= 0)
                     return;
 
-                double elapsedSeconds = elapsedTicks / (double)Stopwatch.Frequency;
-
-                int tokensToAdd = (int)(elapsedSeconds * _refillRatePerSecond);
-
-                if (tokensToAdd > 0)
-                {
-                    _tokens = Math.Min(_maxTokens, _tokens + tokensToAdd);
-                    _lastRefillTimestamp = currentTimestamp;
-                }
+                double earned = elapsedTicks * (double)_refillRatePerSecond / Stopwatch.Frequency;
+                _tokens = Math.Min(_maxTokens, _tokens + earned);
+                _lastRefillTimestamp = currentTimestamp;
             }
         }
     }

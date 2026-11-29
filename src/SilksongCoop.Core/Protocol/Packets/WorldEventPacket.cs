@@ -22,6 +22,7 @@ namespace SilksongCoop.Core.Protocol.Packets
     {
         public PacketHeader Header;
         public ulong ObjectKey;
+        public string OriginScene;
         public WorldEventType EventType;
         public float PositionX;
         public float PositionY;
@@ -29,6 +30,8 @@ namespace SilksongCoop.Core.Protocol.Packets
         public uint StateRevision;
         /// <summary>Steam/transport id of the peer that originated this event.</summary>
         public ulong OriginPeerId;
+
+        public bool TargetsScene(string activeScene) => string.Equals(OriginScene, activeScene, StringComparison.Ordinal);
 
         /// <summary>
         /// Serializes this packet to the specified writer.
@@ -42,6 +45,7 @@ namespace SilksongCoop.Core.Protocol.Packets
             writer.WriteFloat(PositionY);
             writer.WriteUInt32(StateRevision);
             writer.WriteUInt64(OriginPeerId);
+            writer.WriteString(OriginScene);
         }
 
         /// <summary>
@@ -57,7 +61,8 @@ namespace SilksongCoop.Core.Protocol.Packets
                 PositionX = reader.ReadFloat(),
                 PositionY = reader.ReadFloat(),
                 StateRevision = reader.ReadUInt32(),
-                OriginPeerId = reader.ReadUInt64()
+                OriginPeerId = reader.ReadUInt64(),
+                OriginScene = reader.ReadString() ?? string.Empty
             };
         }
     }

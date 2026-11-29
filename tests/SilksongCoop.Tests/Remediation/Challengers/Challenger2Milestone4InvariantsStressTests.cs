@@ -571,50 +571,184 @@ namespace SilksongCoop.Tests
         [Fact]
         public void ControlRestoration_SourceCodeStaticAnalysis_GuaranteesStrictOrdering()
         {
-            // Verify that in SilksongCoopPlugin.cs within ReviveAtPartner, "hero.cState.dead = false" occurs
-            // BEFORE "hero.RegainControl" in the revival sequence!
-            string pluginPath = FindRepoFile(Path.Combine("src", "SilksongCoop.Mod", "SilksongCoopPlugin.cs"));
+            // Verify that the real executable revival sequence in ReviveLifecycleCoordinator.TryReviveAtPartner
+            // clears hero.cState.dead = false strictly BEFORE hero.RegainControl, ignoring comments.
+            string coordinatorPath = FindRepoFile(Path.Combine("src", "SilksongCoop.Mod", "Coordinators", "ReviveLifecycleCoordinator.cs"));
             string revivePath = FindRepoFile(Path.Combine("src", "SilksongCoop.Mod", "SilksongCoopPlugin.ReviveFlow.cs"));
 
-            Assert.True(File.Exists(pluginPath), $"SilksongCoopPlugin.cs must exist at {pluginPath}");
+            Assert.True(File.Exists(coordinatorPath), $"ReviveLifecycleCoordinator.cs must exist at {coordinatorPath}");
+            Assert.True(File.Exists(revivePath), $"SilksongCoopPlugin.ReviveFlow.cs must exist at {revivePath}");
 
-            var allLines = new List<string>(File.ReadAllLines(pluginPath));
-            if (File.Exists(revivePath))
-                allLines.AddRange(File.ReadAllLines(revivePath));
-            string[] lines = allLines.ToArray();
-            int clearDeadLine = -1;
-            int regainControlLine = -1;
-            bool insideReviveAtPartner = false;
+            string reviveFlowCode = StripComments(File.ReadAllText(revivePath));
+            Assert.Contains("ReviveCoordinator?.ReviveAtPartner", reviveFlowCode);
 
-            for (int i = 0; i < lines.Length; i++)
+            string coordinatorCode = File.ReadAllText(coordinatorPath);
+            AssertReviveControlOrdering(coordinatorCode);
+        }
+
+        [Fact]
+        public void ControlRestoration_StaticAnalysis_IgnoresCommentsAndFailsWhenExecutableOrderSwapped()
+        {
+            const string validCommentSwappedExe = @"
+public bool TryReviveAtPartner(float x, float y, NetworkPeerId? targetPeer)
+{
+    // hero.RegainControl(allowInput: true);
+    // hero.cState.dead = false;
+    hero.cState.dead = false;
+    hero.RegainControl(allowInput: true);
+    return true;
+}";
+            AssertReviveControlOrdering(validCommentSwappedExe);
+
+            const string validCommentSwappedExeFailure = @"
+public bool TryReviveAtPartner(float x, float y, NetworkPeerId? targetPeer)
+{
+    // hero.cState.dead = false;
+    // hero.RegainControl(allowInput: true);
+    hero.RegainControl(allowInput: true);
+    hero.cState.dead = false;
+    return true;
+}";
+            Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
+                AssertReviveControlOrdering(validCommentSwappedExeFailure));
+        }
+
+        private static void AssertReviveControlOrdering(string sourceCode)
+        {
+            string stripped = StripComments(sourceCode);
+            int methodStart = stripped.IndexOf("TryReviveAtPartner(", StringComparison.Ordinal);
+            Assert.True(methodStart >= 0, "TryReviveAtPartner method must exist in executable source");
+
+            int bodyStart = stripped.IndexOf('{', methodStart);
+            Assert.True(bodyStart >= 0, "TryReviveAtPartner must have a method body");
+
+            int depth = 0;
+            int bodyEnd = -1;
+            for (int i = bodyStart; i < stripped.Length; i++)
             {
-                string line = lines[i];
-                if (line.Contains("ReviveAtPartner("))
+                if (stripped[i] == '{') depth++;
+                else if (stripped[i] == '}' && --depth == 0)
                 {
-                    insideReviveAtPartner = true;
-                }
-                else if (insideReviveAtPartner && line.Contains("ReviveInvulnerabilityRoutine("))
-                {
-                    insideReviveAtPartner = false;
-                }
-
-                if (insideReviveAtPartner)
-                {
-                    if (line.Contains("hero.cState.dead = false"))
-                    {
-                        clearDeadLine = i + 1;
-                    }
-                    else if (line.Contains("hero.RegainControl"))
-                    {
-                        regainControlLine = i + 1;
-                    }
+                    bodyEnd = i;
+                    break;
                 }
             }
+            Assert.True(bodyEnd > bodyStart, "TryReviveAtPartner body must be balanced");
 
-            Assert.True(clearDeadLine > 0, "hero.cState.dead = false must be present inside ReviveAtPartner");
-            Assert.True(regainControlLine > 0, "hero.RegainControl must be present inside ReviveAtPartner");
-            Assert.True(clearDeadLine < regainControlLine,
-                $"Invariant violation: hero.cState.dead = false (line {clearDeadLine}) must occur strictly BEFORE hero.RegainControl (line {regainControlLine}).");
+            string methodBody = stripped.Substring(bodyStart, bodyEnd - bodyStart + 1);
+            int clearDeadPos = methodBody.IndexOf("hero.cState.dead = false", StringComparison.Ordinal);
+            int regainControlPos = methodBody.IndexOf("hero.RegainControl", StringComparison.Ordinal);
+
+            Assert.True(clearDeadPos >= 0, "hero.cState.dead = false must be present in executable TryReviveAtPartner body");
+            Assert.True(regainControlPos >= 0, "hero.RegainControl must be present in executable TryReviveAtPartner body");
+            Assert.True(clearDeadPos < regainControlPos,
+                $"Invariant violation: hero.cState.dead = false (offset {clearDeadPos}) must occur strictly BEFORE hero.RegainControl (offset {regainControlPos}).");
+        }
+
+        private static string StripComments(string source)
+        {
+            var sb = new System.Text.StringBuilder(source.Length);
+            bool inLineComment = false;
+            bool inBlockComment = false;
+            bool inString = false;
+            bool inVerbatimString = false;
+
+            for (int i = 0; i < source.Length; i++)
+            {
+                char c = source[i];
+                char next = i + 1 < source.Length ? source[i + 1] : '\0';
+
+                if (inLineComment)
+                {
+                    if (c == '\n')
+                    {
+                        inLineComment = false;
+                        sb.Append(c);
+                    }
+                    continue;
+                }
+
+                if (inBlockComment)
+                {
+                    if (c == '*' && next == '/')
+                    {
+                        inBlockComment = false;
+                        i++;
+                    }
+                    else if (c == '\n')
+                    {
+                        sb.Append(c);
+                    }
+                    continue;
+                }
+
+                if (inVerbatimString)
+                {
+                    sb.Append(c);
+                    if (c == '"')
+                    {
+                        if (next == '"')
+                        {
+                            sb.Append(next);
+                            i++;
+                        }
+                        else
+                        {
+                            inVerbatimString = false;
+                        }
+                    }
+                    continue;
+                }
+
+                if (inString)
+                {
+                    sb.Append(c);
+                    if (c == '\\' && next != '\0')
+                    {
+                        sb.Append(next);
+                        i++;
+                    }
+                    else if (c == '"')
+                    {
+                        inString = false;
+                    }
+                    continue;
+                }
+
+                if (c == '@' && next == '"')
+                {
+                    inVerbatimString = true;
+                    sb.Append(c);
+                    sb.Append(next);
+                    i++;
+                    continue;
+                }
+
+                if (c == '"')
+                {
+                    inString = true;
+                    sb.Append(c);
+                    continue;
+                }
+
+                if (c == '/' && next == '/')
+                {
+                    inLineComment = true;
+                    i++;
+                    continue;
+                }
+
+                if (c == '/' && next == '*')
+                {
+                    inBlockComment = true;
+                    i++;
+                    continue;
+                }
+
+                sb.Append(c);
+            }
+
+            return sb.ToString();
         }
 
         /// <summary>

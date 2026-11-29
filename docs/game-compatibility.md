@@ -2,8 +2,9 @@
 
 ## Implemented today
 
-Current public build is stable `v4.0.1`, protocol v12. Steam sessions with 3–4 players, scene transitions, revive and visual menu layout remain unverified in live gameplay. The redesigned menu
-still needs a visual in-game check; see the [release checklist](release-checklist.md).
+Published `v4.0.1` uses [protocol v12](protocol-v12.md). The development build
+`4.0.3` uses [v14](protocol-v14.md). See [candidate verification](testing.md#candidate-verification)
+for the live UDP run on Silksong 1.0.30000 and the remaining Steam and Unity checks.
 
 - The mod targets the installed game via `ManagedDir` at build time: the Mod
   project references the game assemblies (`Assembly-CSharp`, `UnityEngine`,
@@ -11,23 +12,20 @@ still needs a visual in-game check; see the [release checklist](release-checklis
 - Steam and UDP require matching game versions and protocol revisions.
   Steam also checks the full mod version on lobby entry.
 - Startup writes a compatibility banner to `BepInEx/LogOutput.log`:
-  `[Coop] Compatibility: game <version>, Unity <version>, mod <version>, protocol v12,
+  `[Coop] Compatibility: game <version>, Unity <version>, mod <version>, protocol v<revision>,
   runtime <version>`. Attach that line to any bug report; it identifies the exact
   game build the mod ran against.
 - Missing Steamworks → the Steam transport reports itself unavailable and logs why;
   UDP remains usable.
 
-The [stability candidate report](stability-plan-verification-2026-11-23.md) records the November 23, 2026 run against game 1.0.30000 and the remaining Steam/Unity checks.
+## Game bindings
 
-## Not implemented
+Development builds validate the declared method signatures and fields before
+applying Harmony patches. A missing required binding disables co-op. A failure
+while patching a required binding removes this plugin's installed Harmony
+patches. Optional failures appear in the startup log under the affected feature.
 
-There is no per-patch `Harmony` target report: the mod does not verify that each
-individual patch target still exists before patching, and does not disable only the
-affected feature on an unsupported game build. If a target disappears after a game
-update, Harmony logs the failure and that feature silently stops working — check
-`LogOutput.log` for `Harmony`/`patch` errors after each game patch.
-
-The startup banner is a diagnostic aid, not a support guarantee. A build that
-compiles against the installed DLLs can still miss a target that was renamed at
-runtime; record the game version and a two-client smoke result before calling a
-game build supported.
+BindingCheck verified 41 method signatures and 7 fields against Steam build
+22479045. Record the compatibility banner and a two-client smoke result when
+validating a game update. BindingCheck reads the installed assemblies. In-game
+validation also exercises Harmony patch installation and the Unity call paths.

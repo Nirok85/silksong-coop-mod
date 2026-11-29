@@ -40,6 +40,10 @@ namespace SilksongCoop.Mod.Coordinators
 
         private readonly Dictionary<NetworkPeerId, RemoteSceneSequence> _remoteScenes = new();
         private readonly Queue<(NetworkPeerId Peer, byte[] Data)> _deferredGamePackets = new();
+        private const int MaxDeferredBytes = 4 * 1024 * 1024;
+        private const int MaxDeferredPackets = 4096;
+        private const int MaxPacketsPerFrame = 32;
+        private int _deferredBytes;
 
         public int DeferredGamePacketsCount => _deferredGamePackets.Count;
 
@@ -85,11 +89,19 @@ namespace SilksongCoop.Mod.Coordinators
         {
             _remoteScenes.Clear();
             _deferredGamePackets.Clear();
+            _deferredBytes = 0;
         }
 
         public void ClearPeer(NetworkPeerId peer)
         {
             _remoteScenes.Remove(peer);
+            int count = _deferredGamePackets.Count;
+            while (count-- > 0)
+            {
+                var pending = _deferredGamePackets.Dequeue();
+                if (pending.Peer != peer) _deferredGamePackets.Enqueue(pending);
+                else _deferredBytes -= pending.Data.Length;
+            }
         }
 
         public void Dispose()
@@ -107,44 +119,44 @@ namespace SilksongCoop.Mod.Coordinators
                 _diagnosticsProvider()?.RecordReceived(length);
 
                 var span = new ReadOnlySpan<byte>(data, offset, length);
-                if (!_isSaveReadyProvider() && IsKnownPeer(peer) &&
+                if ((!_isSaveReadyProvider() || _deferredGamePackets.Count > 0) && IsKnownPeer(peer) &&
                     PacketHeader.TryReadFrom(span, out var header) &&
                     header.IsValidPacketType && header.PacketId != PacketType.PeerReady)
                 {
                     if (header.PacketId == PacketType.TransformSync ||
                         header.PacketId == PacketType.ActionTrigger) return;
 
-                    if (_deferredGamePackets.Count >= 4096)
+                    if (_deferredGamePackets.Count >= MaxDeferredPackets || span.Length > MaxDeferredBytes - _deferredBytes)
                     {
                         SilksongCoopPlugin.LogWarn("[IncomingPacketRouter] Save load packet queue exhausted; disconnecting.");
                         _disconnectCallback(DisconnectReason.ConnectionFailed);
                         return;
                     }
                     _deferredGamePackets.Enqueue((peer, span.ToArray()));
+                    _deferredBytes += span.Length;
                     return;
-                }
-
-                if (_isSaveReadyProvider() && _deferredGamePackets.Count > 0)
-                {
-                    _handshakeCoordinator.PumpPeerReadiness();
                 }
 
                 ProcessPacket(peer, span);
             }
             catch (Exception ex)
             {
-                SilksongCoopPlugin.LogWarn($"[IncomingPacketRouter] Error processing packet from {peer}: {ex.Message}");
+                SilksongCoopPlugin.LogWarn($"[IncomingPacketRouter] Error processing packet from peer {peer.Value}: {ex.Message}");
             }
         }
 
         public void DrainDeferredPackets()
         {
-            if (!_isSaveReadyProvider()) return;
+            if (_deferredGamePackets.Count == 0 || !_isSaveReadyProvider()) return;
 
-            while (_deferredGamePackets.Count > 0)
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            for (int n = 0; n < MaxPacketsPerFrame && _deferredGamePackets.Count > 0 && _isSaveReadyProvider(); n++)
             {
                 var pending = _deferredGamePackets.Dequeue();
+                _deferredBytes -= pending.Data.Length;
                 ProcessPacket(pending.Peer, pending.Data);
+                if (System.Diagnostics.Stopwatch.GetTimestamp() - started >= System.Diagnostics.Stopwatch.Frequency / 500)
+                    break;
             }
         }
 
@@ -160,7 +172,8 @@ namespace SilksongCoop.Mod.Coordinators
 
                 if (DesyncChecksumFrame.TryRead(span, out uint round, out uint checksum))
                 {
-                    _desyncDetectorProvider()?.OnRemoteChecksumReceived(checksum, round, Time.unscaledTime);
+                    if (_cloneSpawnerProvider()?.IsRemoteInSameScene(peer) == true)
+                        _desyncDetectorProvider()?.OnRemoteChecksumReceived(peer, checksum, round, Time.unscaledTime);
                     return;
                 }
 
@@ -196,7 +209,7 @@ namespace SilksongCoop.Mod.Coordinators
                         reader.ReadHeader();
                         var completedInstance = reader.ReadGuid();
                         if (reader.Remaining != 0 || completedInstance == Guid.Empty) { _diagnosticsProvider()?.RecordRejected(); return; }
-                        _handshakeCoordinator.HandleCatchUpComplete(peer, completedInstance);
+                        _handshakeCoordinator.HandleCatchUpComplete(peer, completedInstance, header.ChannelId);
                         break;
 
                     case PacketType.TransformSync:
@@ -251,17 +264,14 @@ namespace SilksongCoop.Mod.Coordinators
                         if (reader.Remaining != 0 || !PacketValidator.ValidateCurrencySync(currency)) { _diagnosticsProvider()?.RecordRejected(); return; }
                         _vitalsSync.HandleCurrencyPacket(peer, currency);
                         var transport = _activeTransportProvider();
-                        if (transport != null)
+                        if (transport == null || !PacketSender.SendTo(transport, peer, new CurrencyReceiptPacket
                         {
-                            if (!PacketSender.SendTo(transport, peer, new CurrencyReceiptPacket
-                            {
-                                Header = new PacketHeader(PacketType.CurrencyReceipt, NetworkChannels.Currency, 0, NetworkClock.NowMs),
-                                TransactionId = currency.TransactionId
-                            }, DeliveryMethod.ReliableOrdered, NetworkChannels.Currency, PacketHeader.HeaderSize + 16, _diagnosticsProvider()))
-                            {
-                                SilksongCoopPlugin.LogWarn("[IncomingPacketRouter] Transport refused a currency receipt; queued for bounded retry.");
-                                _inventoryCoordinator.EnqueueCurrencyReceipt(peer, currency.TransactionId);
-                            }
+                            Header = new PacketHeader(PacketType.CurrencyReceipt, NetworkChannels.Currency, 0, NetworkClock.NowMs),
+                            TransactionId = currency.TransactionId
+                        }, DeliveryMethod.ReliableOrdered, NetworkChannels.Currency, PacketHeader.HeaderSize + 16, _diagnosticsProvider()))
+                        {
+                            SilksongCoopPlugin.LogWarn("[IncomingPacketRouter] Currency receipt could not be sent; queued for bounded retry.");
+                            _inventoryCoordinator.EnqueueCurrencyReceipt(peer, currency.TransactionId);
                         }
                         break;
 
@@ -288,7 +298,7 @@ namespace SilksongCoop.Mod.Coordinators
                             bool isAlive = _deathCoordinator.IsRemotePeerAlive(peer);
 
                             var menuUI = _menuUIProvider();
-                            if (death.EventType == DeathEventType.SoloBenchRespawn)
+                            if (death.EventType == DeathEventType.SoloBenchRespawn && !wasAlive && isAlive)
                             {
                                 menuUI?.SetStatusMessage(Loc.T("Partner revived at the last bench."));
                             }
@@ -347,7 +357,7 @@ namespace SilksongCoop.Mod.Coordinators
                         var worldEvent = WorldEventPacket.Deserialize(ref reader);
                         if (reader.Remaining != 0 || !PacketValidator.ValidateWorldEvent(worldEvent)) { _diagnosticsProvider()?.RecordRejected(); return; }
                         if (IsWorldAuthority(peer, worldEvent.OriginPeerId))
-                            _enemySync?.ApplyRemoteWorldEvent(worldEvent, peer);
+                            _enemySync?.ApplyRemoteWorldEvent(worldEvent);
                         break;
 
                     case PacketType.PersistentState:
@@ -374,7 +384,7 @@ namespace SilksongCoop.Mod.Coordinators
             }
             catch (Exception ex)
             {
-                SilksongCoopPlugin.LogWarn($"[IncomingPacketRouter] Error processing packet from {peer}: {ex.Message}");
+                SilksongCoopPlugin.LogWarn($"[IncomingPacketRouter] Error processing packet from peer {peer.Value}: {ex.Message}");
             }
         }
 

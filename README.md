@@ -3,16 +3,16 @@
 ![Version](https://img.shields.io/badge/Version-4.0.1-success)
 [![CI](https://github.com/Nirok85/silksong-coop-mod/actions/workflows/ci.yml/badge.svg)](https://github.com/Nirok85/silksong-coop-mod/actions/workflows/ci.yml)
 
-[Русская версия](README.ru.md) · [Download v4.0.1](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.1)
+[Русская версия](README.ru.md) · [Download stable v4.0.1](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.1) · [Try v4.0.3-beta.1](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.3-beta.1)
 
 Explore Pharloom together in a two-player co-op mod for the Steam PC version of Silksong. Fight enemies together and share currency, upgrades, and inventory unlocks. Each player manages their own health, silk, and equipped gear.
 
 ## Compatibility & Verification Disclaimers
 
 All players must use matching game and mod versions:
-- **Mod version:** 4.0.1 using [protocol v12](docs/protocol-v12.md). Update every peer together.
+- **Published mod version:** 4.0.1 using [protocol v12](docs/protocol-v12.md). Development builds are **4.0.3** and use [v14](docs/protocol-v14.md). The full development archive is `SilksongCoop_v4.0.3.zip`. Update every peer together.
 - **Game compatibility:** Hollow Knight: Silksong Steam PC release. See [game compatibility](docs/game-compatibility.md) for game assembly requirements and runtime compatibility checks.
-- **Verification status:** In-game menu visual appearance and co-op gameplay in real Steam sessions remain unverified for this release. Steam sessions with 3–4 players, scene transitions, and in-game revives remain experimental and open for community verification.
+- The 4.0.3 candidate passed a local UDP test with two game clients on Windows. Both peers reached Ready, shared an unlock, and recovered the wallet after reconnecting. Live Steam P2P, the full scene and revive matrix, and the visual menu pass remain open. See [testing](docs/testing.md#candidate-verification).
 
 ## Installation & Updates
 
@@ -24,11 +24,11 @@ Launch Silksong through Steam, load a save, and press **F10** to open the mod me
 
 ## Network Requirements & How to Play
 
-- **Steam P2P (Recommended for internet play):** Open **Host** → **HOST Steam P2P Lobby** → **Invite Steam Friends…**. Your partner accepts the invite in Steam chat. Steam P2P handles NAT traversal automatically. Both players must launch the game through Steam with the Steam Overlay enabled.
+- For **Steam P2P**, launch the game through Steam. Open **Host** → **HOST Steam P2P Lobby** → **Invite Steam Friends…**. Your partner accepts the invite in Steam. Enable the Steam Overlay to open the in-game invite dialog. Steam P2P handles NAT traversal.
 - **Direct UDP (LAN, VPN, or Port Forwarding):** Open **Host** → **HOST UDP (Room Code)** and copy the room code. Your partner opens **Join**, enters the code, and selects **JOIN via IP / Code**.
   - Default port: `7777/UDP`.
-  - The host must allow inbound UDP traffic on port 7777 in their firewall.
-  - When playing over the internet without a VPN, the host must configure UDP port forwarding on port 7777 on their router. Verify NAT loopback if testing on the same local network.
+  - The host must allow inbound UDP traffic on the configured port in their firewall.
+  - When playing over the internet without a VPN, forward that UDP port on the host's router. For local testing, use the host's LAN address or a room code that advertises it.
 
 ### Hotkeys
 - **F10**: Toggle co-op menu
@@ -51,7 +51,7 @@ Silksong Co-op uses a direct peer-to-peer architecture without dedicated servers
 
 ## Gameplay Mechanics and Limits
 
-- A fallen player enters spectator mode and revives beside their partner in the same room after 20 seconds by default. If both players fall, they respawn at the last bench.
+- A fallen player enters spectator mode. After 20 seconds by default, they revive near a living partner in the same room if a safe spot is available. Otherwise they return to their bench. If both players fall, they respawn at the last bench.
 - Steam sessions with three or more players are experimental and not verified in this release. UDP is designed for two players. Certain scripted doors and boss phases can diverge between peers.
 
 ## Troubleshooting

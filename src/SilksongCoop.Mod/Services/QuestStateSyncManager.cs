@@ -60,8 +60,23 @@ namespace SilksongCoop.Mod.Services
         // the baseline would let one coroutine clear another's marker and either re-send an
         // already replicated change or lose a legitimate diff.
         private readonly List<QuestFlagSnapshot> _pendingFlushes = new List<QuestFlagSnapshot>();
-        private readonly HashSet<NetworkPeerId> _pendingCatchUpPeers = new HashSet<NetworkPeerId>();
+        private sealed class QuestReplay
+        {
+            public readonly Queue<string> Keys = new();
+            public readonly HashSet<string> Queued = new(StringComparer.Ordinal);
+            public float NextAttempt;
+
+            public void Enqueue(string key)
+            {
+                if (Queued.Add(key)) Keys.Enqueue(key);
+            }
+        }
+
+        private readonly Dictionary<NetworkPeerId, QuestReplay> _pendingQuestReplays = new();
+        private readonly Dictionary<NetworkPeerId, float> _questReplayProgressAt = new();
         private QuestFlagSnapshot? _lastSnapshot;
+        private PlayerData? _journalSave;
+        private bool _reconcileAfterDisconnect;
         private float _nextPollAt;
         private int _generation;
         private uint _sequence;
@@ -95,7 +110,8 @@ namespace SilksongCoop.Mod.Services
         /// </summary>
         public void BeginDialogue()
         {
-            if (!CanSync) return;
+            if (!CanSync || PlayerData.instance == null) return;
+            ObserveSave();
 
             // A flag can change after the last 1 Hz poll but before this dialogue starts.
             // It is present in the new "before" baseline, so the dialogue diff would never
@@ -181,10 +197,12 @@ namespace SilksongCoop.Mod.Services
             _generation++;
             _before = null;
             _pendingFlushes.Clear();
-            _lastSnapshot = null;
             _nextPollAt = 0f;
-            _authoredChanges.Clear();
-            _pendingCatchUpPeers.Clear();
+            _reconcileAfterDisconnect = _lastSnapshot != null;
+            _pendingQuestReplays.Clear();
+            _questReplayProgressAt.Clear();
+            _observedDroppedReliable = 0;
+            _resyncPending = false;
         }
 
         /// <summary>
@@ -195,21 +213,16 @@ namespace SilksongCoop.Mod.Services
         /// </summary>
         public void Poll()
         {
-            if (!CanSync)
-            {
-                _lastSnapshot = null;
-                return;
-            }
+            if (!CanSync || PlayerData.instance == null) return;
 
+            ObserveSave();
             TrackReliableDrops();
 
             // Retry quest batches that were refused during an earlier peer catch-up.
-            if (_pendingCatchUpPeers.Count > 0)
+            if (_pendingQuestReplays.Count > 0 && _plugin.SessionState is { } session)
             {
-                var peers = new List<NetworkPeerId>(_pendingCatchUpPeers);
-                _pendingCatchUpPeers.Clear();
-                foreach (var peer in peers)
-                    ReplayAuthoredChanges(peer);
+                foreach (var peer in session.RemotePeerIds)
+                    if (_pendingQuestReplays.TryGetValue(peer, out var replay)) PumpQuestReplay(peer, replay);
             }
 
             if (_resyncPending && _plugin.ActiveTransport!.ReliableBacklogCount <= NetworkLimits.ResyncBacklogThreshold)
@@ -266,19 +279,107 @@ namespace SilksongCoop.Mod.Services
         }
 
         /// <summary>
-        /// Re-sends every tracked allowlisted flag. Used after the transport dropped a
-        /// reliable packet, where a diff is not enough because the lost change is unknown.
+        /// Replays locally authored flags after the transport dropped a reliable packet.
         /// </summary>
         private void SendFullSnapshot() => ReplayAuthoredChanges();
 
-        public void ClearAuthoredChanges() => _authoredChanges.Clear();
+        public void ClearAuthoredChanges()
+        {
+            ResetSession();
+            _journalSave = null;
+            _lastSnapshot = null;
+            _reconcileAfterDisconnect = false;
+            _authoredChanges.Clear();
+        }
+
+        private void ObserveSave()
+        {
+            var save = PlayerData.instance;
+            if (ReferenceEquals(_journalSave, save)) return;
+            ClearAuthoredChanges();
+            _journalSave = save;
+        }
+
+        public void RemovePeer(NetworkPeerId peer)
+        {
+            _pendingQuestReplays.Remove(peer);
+            _questReplayProgressAt.Remove(peer);
+        }
+
+        internal bool HasPendingCatchUp(NetworkPeerId peer) => _pendingQuestReplays.ContainsKey(peer);
+        internal float GetQuestReplayProgressAt(NetworkPeerId peer) =>
+            _questReplayProgressAt.TryGetValue(peer, out float progressAt) ? progressAt : 0f;
 
         public void ReplayAuthoredChanges(NetworkPeerId? peer = null)
         {
+            if (!CanSync || PlayerData.instance == null) return;
+            ObserveSave();
+            _lastSnapshot ??= Capture();
+            if (_reconcileAfterDisconnect)
+            {
+                var current = Capture();
+                foreach (var change in QuestFlagDiff.Compute(_lastSnapshot, current))
+                    _authoredChanges[change.Key] = change.Value;
+                _lastSnapshot = current;
+                _reconcileAfterDisconnect = false;
+            }
+
+            if (peer.HasValue)
+            {
+                if (_authoredChanges.Count == 0) return;
+                var replay = GetQuestReplay(peer.Value);
+                foreach (var key in _authoredChanges.Keys) replay.Enqueue(key);
+                PumpQuestReplay(peer.Value, replay);
+                return;
+            }
+
             var changes = new List<QuestFlagChange>(_authoredChanges.Count);
             foreach (var pair in _authoredChanges)
                 changes.Add(new QuestFlagChange(pair.Key, pair.Value));
-            SendChanges(changes, peer);
+            SendChanges(changes);
+        }
+
+        private QuestReplay GetQuestReplay(NetworkPeerId peer)
+        {
+            if (!_pendingQuestReplays.TryGetValue(peer, out var replay))
+                _pendingQuestReplays[peer] = replay = new QuestReplay();
+            return replay;
+        }
+
+        private void PumpQuestReplay(NetworkPeerId peer, QuestReplay replay)
+        {
+            float now = Time.unscaledTime;
+            if (now < replay.NextAttempt) return;
+            var transport = _plugin.ActiveTransport!;
+            var entries = new List<QuestFlagEntry>(QuestStatePacket.MaxEntries);
+            for (int batch = 0; batch < 4 && replay.Keys.Count > 0; batch++)
+            {
+                entries.Clear();
+                int encodedSize = QuestStatePacket.EncodedOverhead;
+                int consumed = 0;
+                foreach (var key in replay.Keys)
+                {
+                    var value = _authoredChanges[key];
+                    int entrySize = GetQuestEntrySize(key, value.Kind);
+                    if (entrySize > 0)
+                    {
+                        if (QuestBatchFull(entries.Count, encodedSize, entrySize)) break;
+                        entries.Add(CreateQuestEntry(key, value));
+                        encodedSize += entrySize;
+                    }
+                    consumed++;
+                }
+
+                if (entries.Count > 0)
+                {
+                    if (!SendBatch(transport, entries, peer)) break;
+                    _questReplayProgressAt[peer] = now;
+                }
+                for (int i = 0; i < consumed; i++) replay.Queued.Remove(replay.Keys.Dequeue());
+            }
+
+            if (replay.Keys.Count == 0) _pendingQuestReplays.Remove(peer);
+            else replay.NextAttempt = now + 0.25f;
         }
 
         /// <summary>
@@ -291,6 +392,7 @@ namespace SilksongCoop.Mod.Services
 
             var playerData = PlayerData.instance;
             if (playerData == null) return;
+            ObserveSave();
 
             int applied = 0;
             using (RemoteApplyScope.Begin())
@@ -310,7 +412,6 @@ namespace SilksongCoop.Mod.Services
                             if (entry.BoolValue && !current)
                             {
                                 boolAccessor.Set(playerData, true);
-                                _authoredChanges.Remove(entry.Key);
                                 _before?.SetBool(entry.Key, true);
                                 for (int p = 0; p < _pendingFlushes.Count; p++)
                                     _pendingFlushes[p].SetBool(entry.Key, true);
@@ -325,6 +426,8 @@ namespace SilksongCoop.Mod.Services
                                     _pendingFlushes[p].SetBool(entry.Key, false);
                                 _lastSnapshot?.SetBool(entry.Key, false);
                             }
+                            if (entry.BoolValue)
+                                _authoredChanges[entry.Key] = QuestFlagValue.FromBool(true);
                         }
                         else if (entry.Kind == QuestFlagKind.Int &&
                                  _intFields.TryGetValue(entry.Key, out var intAccessor))
@@ -335,7 +438,6 @@ namespace SilksongCoop.Mod.Services
                             if (entry.IntValue > current)
                             {
                                 intAccessor.Set(playerData, entry.IntValue);
-                                _authoredChanges.Remove(entry.Key);
                                 _before?.SetInt(entry.Key, entry.IntValue);
                                 for (int p = 0; p < _pendingFlushes.Count; p++)
                                     _pendingFlushes[p].SetInt(entry.Key, entry.IntValue);
@@ -349,6 +451,11 @@ namespace SilksongCoop.Mod.Services
                                     _pendingFlushes[p].SetInt(entry.Key, current);
                                 _lastSnapshot?.SetInt(entry.Key, current);
                             }
+                            // Keep guest progress for late joins even when the host save
+                            // already has a higher stage. An older packet cannot lower the journal.
+                            if (!_authoredChanges.TryGetValue(entry.Key, out var recorded) ||
+                                entry.IntValue > recorded.IntValue)
+                                _authoredChanges[entry.Key] = QuestFlagValue.FromInt(entry.IntValue);
                         }
                     }
                 }
@@ -424,64 +531,62 @@ namespace SilksongCoop.Mod.Services
             return snapshot;
         }
 
-        private void SendChanges(List<QuestFlagChange> changes, NetworkPeerId? target = null)
+        private void SendChanges(List<QuestFlagChange> changes)
         {
             if (changes.Count == 0 || !CanSync) return;
 
             var transport = _plugin.ActiveTransport!;
-            if (!target.HasValue)
-                foreach (var change in changes)
-                    _authoredChanges[change.Key] = change.Value;
+            foreach (var change in changes)
+                _authoredChanges[change.Key] = change.Value;
             var entries = new List<QuestFlagEntry>(Math.Min(changes.Count, QuestStatePacket.MaxEntries));
             int encodedSize = QuestStatePacket.EncodedOverhead;
 
             for (int i = 0; i < changes.Count; i++)
             {
                 var change = changes[i];
-                int entrySize = QuestStatePacket.GetEntryEncodedSize(change.Key, change.Value.Kind);
-
-                // A single name that cannot fit even in an otherwise empty packet would make
-                // every batch overflow, so drop just that flag with a clear log line.
-                if (QuestStatePacket.EncodedOverhead + entrySize > QuestStatePacket.MaxEncodedBytes)
-                {
-                    SilksongCoopPlugin.LogWarn(
-                        $"[QuestSync] Skipping oversized quest flag '{change.Key}' " +
-                        $"({entrySize} bytes, limit {QuestStatePacket.MaxEncodedBytes})");
-                    continue;
-                }
+                int entrySize = GetQuestEntrySize(change.Key, change.Value.Kind);
+                if (entrySize == 0) continue;
 
                 // Split by serialized size as well as by entry count: 64 long PlayerData
                 // names exceed the UDP receive buffer even though they pass the old
                 // MaxEntries check, and an oversized reliable datagram is never delivered.
-                if (entries.Count >= QuestStatePacket.MaxEntries ||
-                    encodedSize + entrySize > QuestStatePacket.MaxEncodedBytes)
+                if (QuestBatchFull(entries.Count, encodedSize, entrySize))
                 {
-                    SendBatch(transport, entries, target);
+                    SendBatch(transport, entries, null);
                     entries.Clear();
                     encodedSize = QuestStatePacket.EncodedOverhead;
                 }
 
-                entries.Add(change.Value.Kind == QuestFlagKind.Int
-                    ? new QuestFlagEntry
-                    {
-                        Kind = QuestFlagKind.Int,
-                        Key = change.Key,
-                        IntValue = change.Value.IntValue
-                    }
-                    : new QuestFlagEntry
-                    {
-                        Kind = QuestFlagKind.Bool,
-                        Key = change.Key,
-                        BoolValue = change.Value.BoolValue
-                    });
+                entries.Add(CreateQuestEntry(change.Key, change.Value));
                 encodedSize += entrySize;
             }
 
             if (entries.Count > 0)
-                SendBatch(transport, entries, target);
+                SendBatch(transport, entries, null);
         }
 
-        private void SendBatch(INetworkTransport transport, List<QuestFlagEntry> entries, NetworkPeerId? target)
+        private static int GetQuestEntrySize(string key, QuestFlagKind kind)
+        {
+            int size = QuestStatePacket.GetEntryEncodedSize(key, kind);
+            // A single name that cannot fit even in an otherwise empty packet would make
+            // every batch overflow, so drop just that flag with a clear log line.
+            if (QuestStatePacket.EncodedOverhead + size <= QuestStatePacket.MaxEncodedBytes) return size;
+            SilksongCoopPlugin.LogWarn($"[QuestSync] Skipping oversized quest flag '{key}' ({size} bytes, limit {QuestStatePacket.MaxEncodedBytes})");
+            return 0;
+        }
+
+        private static bool QuestBatchFull(int count, int encodedSize, int entrySize) =>
+            count >= QuestStatePacket.MaxEntries || encodedSize + entrySize > QuestStatePacket.MaxEncodedBytes;
+
+        private static QuestFlagEntry CreateQuestEntry(string key, QuestFlagValue value) => new QuestFlagEntry
+        {
+            Key = key,
+            Kind = value.Kind,
+            IntValue = value.IntValue,
+            BoolValue = value.BoolValue
+        };
+
+        private bool SendBatch(INetworkTransport transport, List<QuestFlagEntry> entries, NetworkPeerId? target)
         {
             var packet = new QuestStatePacket
             {
@@ -494,18 +599,23 @@ namespace SilksongCoop.Mod.Services
             {
                 // Authored changes are replayed during peer catch-up, so a refusal only
                 // delays the flags — surface it instead of dropping silently.
-                if (!PacketSender.SendTo(transport, target.Value, packet, DeliveryMethod.ReliableOrdered,
-                        NetworkChannels.World, QuestStatePacket.MaxEncodedBytes))
+                return PacketSender.SendTo(transport, target.Value, packet, DeliveryMethod.ReliableOrdered,
+                    NetworkChannels.World, QuestStatePacket.MaxEncodedBytes, logContext: "[QuestSync]", diagnostics: null);
+            }
+            if (PacketSender.SendToAll(transport, packet, DeliveryMethod.ReliableOrdered,
+                    NetworkChannels.World, QuestStatePacket.MaxEncodedBytes, diagnostics: null, logContext: "[QuestSync]"))
+                return true;
+
+            var peers = _plugin.SessionState?.RemotePeerIds;
+            if (peers != null)
+            {
+                foreach (var peer in peers)
                 {
-                    SilksongCoopPlugin.LogWarn("[QuestSync] Transport refused a quest batch to a single peer.");
-                    _pendingCatchUpPeers.Add(target.Value);
+                    var replay = GetQuestReplay(peer);
+                    foreach (var entry in entries) replay.Enqueue(entry.Key);
                 }
             }
-            else if (!PacketSender.SendToAll(transport, packet, DeliveryMethod.ReliableOrdered,
-                         NetworkChannels.World, QuestStatePacket.MaxEncodedBytes, diagnostics: null, logContext: "[QuestSync]"))
-            {
-                SilksongCoopPlugin.LogWarn("[QuestSync] Transport refused a quest state broadcast.");
-            }
+            return false;
         }
 
         private void CacheQuestFields()

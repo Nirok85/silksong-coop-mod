@@ -1,12 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 
 namespace SilksongCoop.Core.Networking
 {
     /// <summary>
     /// Lifecycle of a remote peer. A peer moves Connecting → Authenticated → Ready as the
-    /// handshake and initial state catch-up complete. Single-peer transports only use Ready
-    /// today; the extra states are the foundation for 3+ player sessions.
+    /// handshake and initial state catch-up complete.
     /// </summary>
     public enum PeerState : byte
     {
@@ -52,9 +52,15 @@ namespace SilksongCoop.Core.Networking
     /// </summary>
     public sealed class PeerRegistry
     {
-        private readonly object _lock = new object();
+        private readonly object _lock;
         private readonly Dictionary<NetworkPeerId, PeerRecord> _peers =
             new Dictionary<NetworkPeerId, PeerRecord>();
+        private readonly Queue<Action> _notifications = new();
+        private bool _publishing;
+
+        public PeerRegistry() : this(new object()) { }
+
+        internal PeerRegistry(object syncRoot) => _lock = syncRoot;
 
         // Cached read-only views returned by Peers/ReadyPeers. They are rebuilt under
         // _lock on every mutation so steady-state reads allocate nothing. The views wrap
@@ -159,6 +165,13 @@ namespace SilksongCoop.Core.Networking
         /// </summary>
         public PeerRecord Upsert(NetworkPeerId peer, PeerState state, string? role = null)
         {
+            var result = UpsertDeferred(peer, state, role);
+            PublishChanges();
+            return result;
+        }
+
+        internal PeerRecord UpsertDeferred(NetworkPeerId peer, PeerState state, string? role = null)
+        {
             PeerRecord result;
             PeerRecord previous = default;
             bool added = false;
@@ -199,15 +212,8 @@ namespace SilksongCoop.Core.Networking
 
                 _peers[result.Peer] = result;
                 RebuildSnapshots();
-            }
-
-            if (added)
-            {
-                OnPeerAdded?.Invoke(result);
-            }
-            else
-            {
-                OnPeerUpdated?.Invoke(previous, result);
+                if (added) EnqueueNotification(() => OnPeerAdded?.Invoke(result));
+                else EnqueueNotification(() => OnPeerUpdated?.Invoke(previous, result));
             }
 
             return result;
@@ -215,6 +221,13 @@ namespace SilksongCoop.Core.Networking
 
         /// <summary>Updates an existing peer's state. Returns false for an unknown peer.</summary>
         public bool SetState(NetworkPeerId peer, PeerState state)
+        {
+            bool changed = SetStateDeferred(peer, state);
+            PublishChanges();
+            return changed;
+        }
+
+        internal bool SetStateDeferred(NetworkPeerId peer, PeerState state)
         {
             PeerRecord previous;
             PeerRecord updated;
@@ -234,13 +247,19 @@ namespace SilksongCoop.Core.Networking
                 if (nameChanged) _peers.Remove(previous.Peer);
                 _peers[updated.Peer] = updated;
                 RebuildSnapshots();
+                EnqueueNotification(() => OnPeerUpdated?.Invoke(previous, updated));
             }
-
-            OnPeerUpdated?.Invoke(previous, updated);
             return true;
         }
 
         public bool Remove(NetworkPeerId peer)
+        {
+            bool removed = RemoveDeferred(peer);
+            PublishChanges();
+            return removed;
+        }
+
+        internal bool RemoveDeferred(NetworkPeerId peer)
         {
             PeerRecord removed;
 
@@ -249,28 +268,58 @@ namespace SilksongCoop.Core.Networking
                 if (!_peers.TryGetValue(peer, out removed)) return false;
                 _peers.Remove(peer);
                 RebuildSnapshots();
+                EnqueueNotification(() => OnPeerRemoved?.Invoke(removed));
             }
-
-            OnPeerRemoved?.Invoke(removed);
             return true;
         }
 
         public void Clear()
         {
-            List<PeerRecord> removed;
+            ClearDeferred();
+            PublishChanges();
+        }
 
+        internal void ClearDeferred()
+        {
             lock (_lock)
             {
                 if (_peers.Count == 0) return;
-                removed = new List<PeerRecord>(_peers.Values);
+                foreach (var removed in _peers.Values)
+                    EnqueueNotification(() => OnPeerRemoved?.Invoke(removed));
                 _peers.Clear();
                 RebuildSnapshots();
             }
+        }
 
-            for (int i = 0; i < removed.Count; i++)
+        // The caller holds the shared lock while committing the corresponding state change.
+        internal void EnqueueNotification(Action notification) => _notifications.Enqueue(notification);
+
+        internal void PublishChanges()
+        {
+            lock (_lock)
             {
-                OnPeerRemoved?.Invoke(removed[i]);
+                if (_publishing || _notifications.Count == 0) return;
+                _publishing = true;
             }
+
+            ExceptionDispatchInfo? failure = null;
+            while (true)
+            {
+                Action notification;
+                lock (_lock)
+                {
+                    if (_notifications.Count == 0)
+                    {
+                        _publishing = false;
+                        break;
+                    }
+                    notification = _notifications.Dequeue();
+                }
+
+                try { notification(); }
+                catch (Exception ex) { failure ??= ExceptionDispatchInfo.Capture(ex); }
+            }
+            failure?.Throw();
         }
     }
 }

@@ -114,7 +114,7 @@ namespace SilksongCoop.Mod.State
         // dropped bosses killed before a late joiner entered the room; retry after a load.
         private readonly Dictionary<ulong, PendingDeadEnemy> _pendingDeadEnemies =
             new Dictionary<ulong, PendingDeadEnemy>();
-        private readonly Queue<ulong> _pendingDeadOrder = new Queue<ulong>();
+        private readonly LinkedList<ulong> _pendingDeadOrder = new LinkedList<ulong>();
         private readonly DeferredEnemyDamageLedger _unloadedEnemyDamage = new DeferredEnemyDamageLedger();
         private float _pendingDeadRetryAt;
         private readonly Dictionary<ulong, WorldEventPacket> _worldEvents = new Dictionary<ulong, WorldEventPacket>();
@@ -132,10 +132,9 @@ namespace SilksongCoop.Mod.State
         // scene change instead of being dropped; a late joiner in another room otherwise
         // never learns about doors/levers/chests the host already changed.
         private readonly Dictionary<ulong, PersistentStatePacket> _pendingPersistentStates = new Dictionary<ulong, PersistentStatePacket>();
-        private readonly Queue<ulong> _pendingPersistentOrder = new Queue<ulong>();
+        private readonly LinkedList<ulong> _pendingPersistentOrder = new LinkedList<ulong>();
         private readonly Dictionary<ulong, WorldEventPacket> _pendingWorldEvents = new Dictionary<ulong, WorldEventPacket>();
-        private readonly Dictionary<ulong, NetworkPeerId> _pendingWorldEventSenders = new Dictionary<ulong, NetworkPeerId>();
-        private readonly Queue<ulong> _pendingWorldEventOrder = new Queue<ulong>();
+        private readonly LinkedList<ulong> _pendingWorldEventOrder = new LinkedList<ulong>();
         private Dictionary<ulong, PersistentItem<bool>>? _boolItems;
         private Dictionary<ulong, PersistentItem<int>>? _intItems;
         private string _persistentIndexScene = string.Empty;
@@ -159,8 +158,9 @@ namespace SilksongCoop.Mod.State
         private const int MaxPendingPersistentStates = 4096;
         private const int MaxPendingWorldEvents = 1024;
 
-        private readonly Queue<ReplayItem> _replayQueue = new Queue<ReplayItem>();
-        private float _nextReplaySendTime;
+        private readonly WorldReplay _worldReplay = new();
+        private readonly Dictionary<NetworkPeerId, WorldReplay> _peerWorldReplays = new();
+        private readonly Dictionary<NetworkPeerId, float> _peerWorldProgressAt = new();
         private bool _worldReplayPending;
 
         private string _sceneName = string.Empty;
@@ -236,14 +236,14 @@ namespace SilksongCoop.Mod.State
 
             // The dead/world registries deliberately survive a reconnect: the next host
             // snapshot/world replay catches a newly connected client up.
-            _replayQueue.Clear();
-            _nextReplaySendTime = 0f;
-            _worldReplayPending = true;
+            _worldReplay.Clear();
+            _peerWorldReplays.Clear();
+            _peerWorldProgressAt.Clear();
+            _worldReplayPending = false;
 
             _pendingPersistentStates.Clear();
             _pendingPersistentOrder.Clear();
             _pendingWorldEvents.Clear();
-            _pendingWorldEventSenders.Clear();
             _pendingWorldEventOrder.Clear();
             _pendingDeadEnemies.Clear();
             _pendingDeadOrder.Clear();
@@ -305,12 +305,13 @@ namespace SilksongCoop.Mod.State
             _pendingPersistentStates.Clear();
             _pendingPersistentOrder.Clear();
             _pendingWorldEvents.Clear();
-            _pendingWorldEventSenders.Clear();
             _pendingWorldEventOrder.Clear();
             _pendingDeadEnemies.Clear();
             _pendingDeadOrder.Clear();
             _unloadedEnemyDamage.Reset();
-            _replayQueue.Clear();
+            _worldReplay.Clear();
+            _peerWorldReplays.Clear();
+            _peerWorldProgressAt.Clear();
             _appliedWorldRevisions.Clear();
             _appliedPersistentRevisions.Clear();
             ClearWorldObjectCaches();
@@ -354,10 +355,16 @@ namespace SilksongCoop.Mod.State
             if (_worldReplayPending)
             {
                 _worldReplayPending = false;
-                QueueWorldReplay();
+                QueueWorldReplay(_worldReplay);
             }
 
-            PumpWorldReplay();
+            foreach (var peer in _plugin.SessionState.RemotePeerIds)
+            {
+                if (!_peerWorldReplays.TryGetValue(peer, out var replay)) continue;
+                PumpWorldReplay(replay, peer);
+                if (replay.Items.Count == 0) _peerWorldReplays.Remove(peer);
+            }
+            PumpWorldReplay(_worldReplay);
 
             _snapshotTimer += Time.unscaledDeltaTime;
 
@@ -533,7 +540,7 @@ namespace SilksongCoop.Mod.State
                 return;
             _unloadedEnemyDamage.Forget(packet.EnemyKey);
             if (_pendingDeadEnemies.TryGetValue(packet.EnemyKey, out var priorClaim) && priorClaim.FromRemoteClaim)
-                _pendingDeadEnemies.Remove(packet.EnemyKey);
+                RemovePendingDeadEnemy(packet.EnemyKey);
 
             // The authority model is defined in docs/state-authority.md. While the host
             // actively simulates this enemy, its absolute HP is authoritative and every
@@ -725,16 +732,18 @@ namespace SilksongCoop.Mod.State
         #region Snapshots
 
         /// <summary>
-        /// Asks the host to send a full snapshot and world replay to every peer. Called when
-        /// a new peer connects: the registries already hold past world changes, but without
-        /// clearing the sent markers the new peer would only receive future changes.
+        /// Asks the host to send a full snapshot and replay past world changes to the new
+        /// peer. Clearing the sent markers ensures the new peer also gets current enemy state.
         /// Existing peers merely receive idempotent repeats.
         /// </summary>
-        public void BeginCatchUpForNewPeer()
+        public void BeginCatchUpForNewPeer(NetworkPeerId peer)
         {
             RefreshSaveScope();
             _lastSnapshot.Clear();
-            _worldReplayPending = true;
+            _peerWorldProgressAt.Remove(peer);
+            var replay = new WorldReplay();
+            QueueWorldReplay(replay);
+            if (replay.Items.Count > 0) _peerWorldReplays[peer] = replay;
             _forceSnapshotReconcile = true;
         }
 
@@ -999,7 +1008,7 @@ namespace SilksongCoop.Mod.State
                         CachePendingDeadEnemy(entry, packet.Header.Timestamp);
                     else if (_service.TryAcceptSnapshot(entry.EnemyKey, entry.Hp, entry.IsDead, packet.Header.Timestamp))
                     {
-                        _pendingDeadEnemies.Remove(entry.EnemyKey);
+                        RemovePendingDeadEnemy(entry.EnemyKey);
                         _unloadedEnemyDamage.Forget(entry.EnemyKey);
                     }
                     continue;
@@ -1010,20 +1019,21 @@ namespace SilksongCoop.Mod.State
                 if (!_service.TryAcceptSnapshot(entry.EnemyKey, entry.Hp, entry.IsDead, packet.Header.Timestamp))
                     continue;
 
-                _pendingDeadEnemies.Remove(entry.EnemyKey);
+                RemovePendingDeadEnemy(entry.EnemyKey);
                 _unloadedEnemyDamage.Forget(entry.EnemyKey);
                 ApplyEnemyState(entry.EnemyKey, target, entry.Hp, entry.IsDead, authoritative: true);
             }
 
             if (_pendingDeadEnemies.Count > 0)
-                _pendingDeadRetryAt = Time.unscaledTime + 0.25f;
+                _pendingDeadRetryAt = Math.Min(_pendingDeadRetryAt, Time.unscaledTime + 0.25f);
         }
 
         #endregion
 
         #region Helpers
 
-        private bool SendBuffer(byte[] buffer, int length, bool requireReliableCapacity = false)
+        private bool SendBuffer(byte[] buffer, int length, bool requireReliableCapacity = false,
+            NetworkPeerId? target = null)
         {
             var transport = _plugin?.ActiveTransport;
             if (transport == null || _plugin?.SessionState?.IsConnected != true) return false;
@@ -1031,6 +1041,9 @@ namespace SilksongCoop.Mod.State
             // A full reliable window silently refuses new packets. Avoid entering that state
             // for snapshots so the batch is retried instead of being marked as sent.
             if (requireReliableCapacity && transport.ReliableBacklogCount >= NetworkLimits.SnapshotBacklogThreshold) return false;
+
+            if (target.HasValue)
+                return transport.Send(target.Value, buffer, 0, length, DeliveryMethod.ReliableOrdered, WorldChannel);
 
             // Since protocol v11 SendToAll reports acceptance: false means at least one peer
             // refused (or nobody is connected). Propagate the real result so the caller keeps
@@ -1104,15 +1117,15 @@ namespace SilksongCoop.Mod.State
             _persistentIndexScene = string.Empty;
             if (_pendingPersistentStates.Count > 0)
             {
-                _pendingPersistentRetryAt = Time.unscaledTime + 0.25f;
+                _pendingPersistentRetryAt = Math.Min(_pendingPersistentRetryAt, Time.unscaledTime + 0.25f);
             }
             if (_pendingWorldEvents.Count > 0)
             {
-                _pendingWorldRetryAt = Time.unscaledTime + 0.25f;
+                _pendingWorldRetryAt = Math.Min(_pendingWorldRetryAt, Time.unscaledTime + 0.25f);
             }
             if (_pendingDeadEnemies.Count > 0)
             {
-                _pendingDeadRetryAt = Time.unscaledTime + 0.25f;
+                _pendingDeadRetryAt = Math.Min(_pendingDeadRetryAt, Time.unscaledTime + 0.25f);
             }
         }
 
@@ -1134,11 +1147,12 @@ namespace SilksongCoop.Mod.State
                 while (_pendingDeadEnemies.Count >= MaxPendingDeadEnemies &&
                        _pendingDeadOrder.Count > 0)
                 {
-                    ulong oldest = _pendingDeadOrder.Dequeue();
+                    ulong oldest = _pendingDeadOrder.First!.Value;
+                    _pendingDeadOrder.RemoveFirst();
                     if (_pendingDeadEnemies.Remove(oldest)) break;
                 }
 
-                _pendingDeadOrder.Enqueue(entry.EnemyKey);
+                _pendingDeadOrder.AddLast(entry.EnemyKey);
             }
 
             if (!_pendingDeadEnemies.TryGetValue(entry.EnemyKey, out var existing) ||
@@ -1153,7 +1167,12 @@ namespace SilksongCoop.Mod.State
                 };
             }
 
-            _pendingDeadRetryAt = Time.unscaledTime + 0.25f;
+            _pendingDeadRetryAt = Math.Min(_pendingDeadRetryAt, Time.unscaledTime + 0.25f);
+        }
+
+        private void RemovePendingDeadEnemy(ulong key)
+        {
+            if (_pendingDeadEnemies.Remove(key)) _pendingDeadOrder.Remove(key);
         }
 
         private void DiscardDeferredClaims()
@@ -1164,7 +1183,7 @@ namespace SilksongCoop.Mod.State
                 if (pair.Value.FromRemoteClaim)
                     (claims ??= new List<ulong>()).Add(pair.Key);
             if (claims != null)
-                foreach (ulong key in claims) _pendingDeadEnemies.Remove(key);
+                foreach (ulong key in claims) RemovePendingDeadEnemy(key);
         }
 
         /// <summary>
@@ -1249,18 +1268,10 @@ namespace SilksongCoop.Mod.State
                 for (int i = 0; i < resolved.Count; i++)
                 {
                     ulong resolvedKey = resolved[i];
-                    _pendingDeadEnemies.Remove(resolvedKey);
+                    RemovePendingDeadEnemy(resolvedKey);
                     _unloadedEnemyDamage.Forget(resolvedKey);
                 }
             }
-
-            while (_pendingDeadOrder.Count > 0 &&
-                   !_pendingDeadEnemies.ContainsKey(_pendingDeadOrder.Peek()))
-            {
-                _pendingDeadOrder.Dequeue();
-            }
-
-
 
             _pendingDeadRetryAt = Time.unscaledTime +
                 (_pendingDeadEnemies.Count == 0 ? 5f : 0.25f);
@@ -1289,14 +1300,8 @@ namespace SilksongCoop.Mod.State
                 ulong key = droppedKeys[i];
                 _service.Forget(key);
                 _lastSnapshot.Remove(key);
-                _pendingDeadEnemies.Remove(key);
+                RemovePendingDeadEnemy(key);
                 _unloadedEnemyDamage.Forget(key);
-            }
-
-            while (_pendingDeadOrder.Count > 0 &&
-                   !_pendingDeadEnemies.ContainsKey(_pendingDeadOrder.Peek()))
-            {
-                _pendingDeadOrder.Dequeue();
             }
 
             // The next periodic snapshot must resend the bosses that remain dead for the

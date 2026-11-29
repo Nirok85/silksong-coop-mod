@@ -19,6 +19,79 @@ namespace SilksongCoop.Tests
         };
 
         [Fact]
+        public void RejectedItemDoesNotEnterAnyUnlockHistory()
+        {
+            var service = new InventorySyncService();
+            var packet = Counter(1);
+            packet.ItemId = "UnknownTool";
+            packet.Category = ItemCategory.Tool;
+            int applied = 0;
+            service.OnRemoteItemUnlocked += (_, _) => applied++;
+            service.RemoteItemResultApplier = (_, _) => UnlockResult.Rejected;
+
+            Assert.True(service.TryHandleItemUnlockPacket(Peer, packet));
+            Assert.False(service.IsTransactionProcessed(packet.TransactionId));
+            Assert.False(service.HasPeerReceivedItem(Peer, packet.ItemId));
+            Assert.False(service.IsItemUnlocked(packet.ItemId));
+            Assert.Equal(0, applied);
+
+            packet.ItemId = "CatalogTool";
+            service.RemoteItemResultApplier = (_, _) => UnlockResult.Applied;
+            Assert.True(service.TryHandleItemUnlockPacket(Peer, packet));
+            Assert.True(service.HasPeerReceivedItem(Peer, packet.ItemId));
+            Assert.Equal(1, applied);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void OutgoingExceptionAllowsRetryWithSameTransaction(bool counter)
+        {
+            var service = new InventorySyncService();
+            var transaction = Guid.NewGuid();
+            var item = counter ? "heartPieces:+1" : "CatalogTool";
+            int attempts = 0;
+            service.OutgoingItemUnlockSender = (_, packet) =>
+            {
+                Assert.Equal(transaction, packet.TransactionId);
+                if (++attempts == 1) throw new InvalidOperationException("send failure");
+                return true;
+            };
+
+            void Discover()
+            {
+                if (counter) service.OnLocalCounterChanged(item, ItemCategory.KeyItem, transaction);
+                else service.OnLocalItemDiscovered(item, ItemCategory.Tool, transaction);
+            }
+
+            Discover();
+            Assert.False(service.IsTransactionProcessed(transaction));
+            Discover();
+            Assert.Equal(2, attempts);
+            Assert.True(service.IsTransactionProcessed(transaction));
+        }
+
+        [Fact]
+        public void PublicSnapshotKeepsToolAndCrestCategoriesAndTransactions()
+        {
+            var service = new InventorySyncService();
+            var tool = Guid.NewGuid();
+            var crest = Guid.NewGuid();
+            service.OnLocalItemDiscovered("CatalogTool", ItemCategory.Tool, tool);
+            service.OnLocalItemDiscovered("CatalogCrest", ItemCategory.Crest, crest);
+            var items = new System.Collections.Generic.List<ItemUnlockPacket>();
+            service.OnOutgoingPeerItemUnlockPacket += (_, packet) => items.Add(packet);
+
+            service.BroadcastInitialInventory(Peer);
+            service.BroadcastInitialInventory(new NetworkPeerId(3));
+
+            Assert.Equal(4, items.Count);
+            Assert.All(items, packet =>
+                Assert.Equal(packet.ItemId == "CatalogTool" ? (ItemCategory.Tool, tool) : (ItemCategory.Crest, crest),
+                    (packet.Category, packet.TransactionId)));
+        }
+
+        [Fact]
         public void CounterReplayAfterGuidEvictionDoesNotApplyAgain()
         {
             var service = new InventorySyncService();

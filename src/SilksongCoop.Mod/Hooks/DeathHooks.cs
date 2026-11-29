@@ -28,13 +28,16 @@ namespace SilksongCoop.Mod.Hooks
             // TriggerTeamWipe (invoked synchronously by OnLocalPlayerDied → OnTeamWipeTriggered)
             // does not start the PlayerDead coroutine a second time.
             var plugin = SilksongCoopPlugin.Instance;
-            plugin?.BeginPlayerDeadHook();
+            if (plugin == null || plugin.SessionState?.IsConnected != true || plugin.ReviveCoordinator == null)
+            {
+                return true; // Not connected or co-op bindings inactive, normal bench respawn
+            }
+
+            bool hookEntered = false;
             try
             {
-                if (plugin?.SessionState?.IsConnected != true)
-                {
-                    return true; // Not connected, normal bench respawn
-                }
+                plugin.BeginPlayerDeadHook();
+                hookEntered = true;
 
                 // Guard against scene transitions
                 if (GameManager.instance == null) return true;
@@ -75,7 +78,10 @@ namespace SilksongCoop.Mod.Hooks
             }
             finally
             {
-                plugin?.EndPlayerDeadHook();
+                if (hookEntered)
+                {
+                    plugin.EndPlayerDeadHook();
+                }
             }
         }
 

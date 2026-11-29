@@ -36,7 +36,7 @@ namespace SilksongCoop.Mod.Diagnostics
             Directory.CreateDirectory(directory);
 
             string stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss");
-            string path = Path.Combine(directory, $"silksong-coop-{stamp}.txt");
+            string path = Path.Combine(directory, $"silksong-coop-{stamp}-{Guid.NewGuid():N}.txt");
 
             var text = new StringBuilder(32 * 1024);
             text.AppendLine("Silksong Co-op Mod diagnostics bundle");
@@ -103,7 +103,7 @@ namespace SilksongCoop.Mod.Diagnostics
                 text.AppendLine(
                     $"peer[{i}]: state={peer.State} role={peer.Role} " +
                     $"local_sync={plugin.HandshakeCoordinator?.GetLocalStage(peer.Peer)} " +
-                    $"connected_utc={peer.ConnectedAtUtc:O} last_seen_utc={peer.LastSeenUtc:O}");
+                    $"connected_utc={peer.ConnectedAtUtc:O} registry_updated_utc={peer.LastSeenUtc:O}");
             }
 
             if (session.RemotePeerId.HasValue &&
@@ -172,22 +172,46 @@ namespace SilksongCoop.Mod.Diagnostics
             text.AppendLine("source: LogOutput.log");
             try
             {
+                const int maxTailBytes = 1024 * 1024;
+                using var input = new FileStream(logPath, FileMode.Open, FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete);
+                long end = input.Length;
+                int count = (int)Math.Min(end, maxTailBytes);
+                long start = end - count;
+                bool partial = false;
+                if (start > 0)
+                {
+                    input.Position = start - 1;
+                    partial = input.ReadByte() != '\n';
+                }
+
+                byte[] data = new byte[count];
+                int used = 0;
+                while (used < count)
+                {
+                    int n = input.Read(data, used, count - used);
+                    if (n == 0) break;
+                    used += n;
+                }
+
+                if (start > 0)
+                {
+                    text.AppendLine($"log_tail_truncated: omitted_bytes={start}");
+                }
+
+                using var reader = new StreamReader(new MemoryStream(data, 0, used), Encoding.UTF8);
+                if (partial) reader.ReadLine();
                 var tail = new Queue<string>(LogTailLines);
-                foreach (string line in File.ReadLines(logPath))
+                while (reader.ReadLine() is string line)
                 {
                     if (tail.Count == LogTailLines) tail.Dequeue();
                     tail.Enqueue(line);
                 }
 
-                var privateValues = GetPrivateLogValues(root, logPath, plugin);
-                var privatePattern = privateValues.Count > 0
-                    ? new Regex(string.Join("|", privateValues.ConvertAll(Regex.Escape)),
-                        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100))
-                    : null;
+                var (privatePattern, smallPeerIdPattern) = BuildLogRedactionPatterns(root, logPath, plugin);
                 foreach (string line in tail)
                 {
-                    string sanitized = privatePattern?.Replace(line, "<redacted>") ?? line;
-                    text.AppendLine(LogRedactor.Redact(sanitized));
+                    text.AppendLine(LogRedactor.RedactLogLine(line, privatePattern, smallPeerIdPattern));
                 }
             }
             catch (Exception ex)
@@ -198,34 +222,47 @@ namespace SilksongCoop.Mod.Diagnostics
             text.AppendLine();
         }
 
-        private static List<string> GetPrivateLogValues(string root, string logPath, SilksongCoopPlugin plugin)
+        private static (Regex? LiteralPattern, Regex? SmallPeerIdPattern) BuildLogRedactionPatterns(
+            string root, string logPath, SilksongCoopPlugin plugin)
         {
-            var values = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var literalValues = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var smallPeerIds = new HashSet<ulong>();
+            var contextualNumericNames = new HashSet<string>(StringComparer.Ordinal);
             AddPath(root);
             AddPath(Paths.PluginPath);
             AddPath(logPath);
             AddPath(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
 
+            bool isUdpTransport = plugin.ActiveTransport is LiteNetLibTransport;
             var session = plugin.SessionState;
             if (session != null)
             {
                 Add(session.CurrentRoomCode);
                 Add(session.SteamLobbyId?.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                foreach (ulong lobbyId in session.ObservedSteamLobbyIds)
+                    Add(lobbyId.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 if (session.RemotePeerId.HasValue)
                     AddPeer(session.RemotePeerId.Value);
                 foreach (var peer in session.Peers.Peers)
                     AddPeer(peer.Peer);
+                foreach (var peer in session.ObservedPeers)
+                    AddPeer(peer);
             }
             if (plugin.ActiveTransport != null)
                 AddPeer(plugin.ActiveTransport.LocalPeerId);
+            if (plugin.SteamTransport != null)
+                AddPeer(plugin.SteamTransport.LocalPeerId);
+            if (plugin.UdpTransport != null)
+                AddPeer(plugin.UdpTransport.LocalPeerId);
 
-            var ordered = new List<string>(values);
-            ordered.Sort((left, right) => right.Length.CompareTo(left.Length));
-            return ordered;
+            return (
+                LogRedactor.BuildLiteralRegex(literalValues),
+                LogRedactor.BuildSmallPeerIdRegex(smallPeerIds, contextualNumericNames)
+            );
 
             void Add(string? value)
             {
-                if (!string.IsNullOrWhiteSpace(value)) values.Add(value);
+                if (!string.IsNullOrWhiteSpace(value)) literalValues.Add(value);
             }
 
             void AddPath(string? path)
@@ -238,12 +275,7 @@ namespace SilksongCoop.Mod.Diagnostics
 
             void AddPeer(NetworkPeerId peer)
             {
-                // Host and Client are built-in UDP labels, not personal names.
-                if (!(plugin.ActiveTransport is LiteNetLibTransport) ||
-                    (peer.DisplayName != "Host" && peer.DisplayName != "Client"))
-                    Add(peer.DisplayName);
-                if (peer.Value != 0)
-                    Add(peer.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                LogRedactor.CollectPeerRedactionTargets(peer, isUdpTransport, literalValues, smallPeerIds, contextualNumericNames);
             }
         }
 

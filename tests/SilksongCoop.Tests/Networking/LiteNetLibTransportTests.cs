@@ -13,6 +13,44 @@ namespace SilksongCoop.Tests
 {
     public class LiteNetLibTransportTests
     {
+        [Theory]
+        [InlineData(10u, 12u, 11u)]
+        [InlineData(uint.MaxValue - 1, 0u, uint.MaxValue)]
+        public void UnreliableLoss_DoesNotCountReorderedOrDuplicatePackets(uint first, uint newest, uint late)
+        {
+            using var transport = new LiteNetLibTransport(1, "Host");
+            transport.UpdatePacketLossWindow(1);
+            transport.TrackUnreliableSequences(0, first);
+            transport.TrackUnreliableSequences(0, newest);
+            transport.TrackUnreliableSequences(0, late);
+            transport.TrackUnreliableSequences(0, late);
+            transport.TrackUnreliableSequences(0, unchecked(newest + 1));
+            transport.UpdatePacketLossWindow(5001);
+            Assert.Equal(0, transport.PacketLossPercent);
+
+            transport.TrackUnreliableSequences(0, unchecked(newest + 3));
+            transport.UpdatePacketLossWindow(10001);
+            Assert.Equal(50, transport.PacketLossPercent);
+        }
+
+        [Fact]
+        public void RateLimiterCarriesFractionalTokensBetweenChecks()
+        {
+            long timestamp = 0;
+            var limiter = new RateLimiter(3, 2, () => timestamp);
+            var peer = new NetworkPeerId(1);
+            for (int i = 0; i < 3; i++) Assert.True(limiter.TryConsume(peer));
+
+            timestamp = System.Diagnostics.Stopwatch.Frequency * 76 / 100;
+            Assert.True(limiter.TryConsume(peer));
+            Assert.False(limiter.TryConsume(peer));
+
+            timestamp *= 2;
+            Assert.True(limiter.TryConsume(peer));
+            Assert.True(limiter.TryConsume(peer));
+            Assert.False(limiter.TryConsume(peer));
+        }
+
         [Fact]
         public void LiteNetLibTransport_LoopbackHandshake_ConnectsBothPeersAndSetsBoundPort()
         {
