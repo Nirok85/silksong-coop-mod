@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Threading;
 using System.Threading.Tasks;
 using SilksongCoop.Core.Networking;
 using SilksongCoop.Core.State;
@@ -92,11 +93,13 @@ namespace SilksongCoop.Tests.State
             session.Peers.OnPeerRemoved += _ => events.Enqueue("removed");
             session.OnPeerLeft += (_, _) => events.Enqueue("left");
 
-            var connect = Task.Run(() => session.SetConnected(peer, SessionRole.Host));
+            // The add callback blocks deliberately. Give both session operations
+            // dedicated threads so other parallel tests cannot starve them.
+            var connect = StartOperation(() => session.SetConnected(peer, SessionRole.Host));
             try
             {
                 await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-                await Task.Run(() => session.SetDisconnected()).WaitAsync(TimeSpan.FromSeconds(5));
+                await StartOperation(() => session.SetDisconnected()).WaitAsync(TimeSpan.FromSeconds(5));
                 Assert.Empty(session.RemotePeerIds);
                 Assert.Empty(session.Peers.Peers);
             }
@@ -106,6 +109,10 @@ namespace SilksongCoop.Tests.State
             }
             await connect.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.Equal(new[] { "added", "Connected", "joined", "removed", "Disconnected", "left" }, events.ToArray());
+
+            static Task StartOperation(Action action) =>
+                Task.Factory.StartNew(action, CancellationToken.None,
+                    TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
 
         [Fact]
