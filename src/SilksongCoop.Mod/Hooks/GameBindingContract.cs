@@ -52,8 +52,10 @@ namespace SilksongCoop.Mod.Hooks
             new(Vitals, "HeroController", "TakeSilk", "void(int,SilkSpool+SilkTakeSource)", true, "HeroVitalsHooks.PostfixTakeSilk"),
             new(Vitals, "HeroController", "AddHealth", "void(int)", true, "HeroVitalsHooks.PostfixAddHealth"),
 
-            new(Death, "GameManager", "PlayerDead", "System.Collections.IEnumerator(float)", true, "DeathHooks.PrefixPlayerDead"),
-            new(Death, "GameManager", "ReadyForRespawn", "void(bool)", true, "DeathHooks.PostfixReadyForRespawn"),
+            new(Death, "GameManager", "PlayerDead", "System.Collections.IEnumerator(float)", true, "DeathHooks.PrefixPlayerDead", "DeathHooks.PostfixPlayerDead"),
+            new(Death, "GameManager", "get_RespawningHero", "bool()", true),
+            new(Death, "GameManager", "get_IsInSceneTransition", "bool()", true),
+            new(Death, "HeroController", "CanInput", "bool()", true),
             new(Death, "PlayerData", "SetBenchRespawn", "void(string,string,int,bool)", true, "DeathHooks.PostfixSetBenchRespawnFull"),
             new("Simple bench checkpoint fallback", "PlayerData", "SetBenchRespawn", "void(string,string,bool)", true, "DeathHooks.PostfixSetBenchRespawnSimple"),
 

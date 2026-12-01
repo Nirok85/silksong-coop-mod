@@ -30,6 +30,62 @@ namespace SilksongCoop.Tests.State
             Assert.Equal(80, hp);
         }
 
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void HostSnapshotAndHit_ConvergeWithoutCountingEitherHitTwice(bool snapshotFirst)
+        {
+            var service = new EnemySyncService();
+            Assert.True(service.TryAcceptSnapshot(1, 100, false, timestamp: 1, hostSequence: 1));
+            service.NoteLocalEnemyState(1, 90, false);
+
+            if (snapshotFirst)
+            {
+                Assert.True(service.TryAcceptSnapshot(1, 80, false, timestamp: 3, hostSequence: 3));
+                service.NoteLocalEnemyState(1, 70, false);
+                Assert.False(service.TryAcceptRemoteHit(1, 90, false, 10, 2, 2,
+                    RemoteHitPolicy.Authoritative, out _));
+            }
+            else
+            {
+                Assert.True(service.TryAcceptRemoteHit(1, 90, false, 10, 2, 2,
+                    RemoteHitPolicy.Authoritative, out int hp));
+                Assert.Equal(80, hp);
+                Assert.False(service.TryAcceptSnapshot(1, 90, false, timestamp: 1, hostSequence: 1));
+                Assert.True(service.TryAcceptSnapshot(1, 80, false, timestamp: 3, hostSequence: 3));
+                service.NoteLocalEnemyState(1, 70, false);
+            }
+
+            Assert.True(service.TryAcceptSnapshot(1, 70, false, timestamp: 4, hostSequence: 4));
+            Assert.True(service.TryAcceptRemoteHit(1, 60, false, 10, 2, 5,
+                RemoteHitPolicy.Authoritative, out int convergedHp));
+            Assert.Equal(60, convergedHp);
+        }
+
+        [Fact]
+        public void IndependentHitsConvergeAfterTheGuestReloadsTheRoom()
+        {
+            var host = new EnemySyncService();
+            var guest = new EnemySyncService();
+            Assert.True(guest.TryAcceptSnapshot(1, 100, false, timestamp: 1, hostSequence: 1));
+
+            host.NoteLocalEnemyState(1, 90, false);
+            guest.NoteLocalEnemyState(1, 90, false);
+            Assert.True(host.TryAcceptRemoteHit(1, 90, false, 10, 2, 1,
+                RemoteHitPolicy.LocalHost, out int hostHp));
+            Assert.Equal(80, hostHp);
+            Assert.True(guest.TryAcceptSnapshot(1, hostHp, false, timestamp: 3, hostSequence: 3));
+            Assert.False(guest.TryAcceptRemoteHit(1, 90, false, 10, 1, 2,
+                RemoteHitPolicy.Authoritative, out _));
+
+            guest.Reset(); // Local scene state is rebuilt when re-entering the room.
+            Assert.True(guest.TryAcceptSnapshot(1, hostHp, false, timestamp: 4, hostSequence: 4));
+            Assert.False(guest.TryAcceptRemoteHit(1, 90, false, 10, 1, 2,
+                RemoteHitPolicy.Authoritative, out _));
+            Assert.False(guest.TryAcceptHit(1, hostHp, dead: false));
+            Assert.True(guest.TryAcceptHit(1, hostHp - 1, dead: false));
+        }
+
         [Fact]
         public void HostHit_AfterALocalHit_IsCombinedImmediately()
         {

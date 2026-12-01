@@ -147,32 +147,9 @@ namespace SilksongCoop.Core.State
                         break;
 
                     case DeathEventType.TeamWipeOccurred:
-                        bool alreadyWiping;
-                        lock (_lock)
-                        {
-                            alreadyWiping = _currentState == DeathState.TeamWipe;
-                            _currentState = DeathState.TeamWipe;
-                            _reviveTargetPeer = null;
-                            _pendingSoloBenchRespawn = false;
-
-                            // A team wipe means the sender saw no living partner left, so
-                            // every registered peer is down (each of them sends its own
-                            // death packet too, but this keeps a 3+ session consistent even
-                            // if one of those packets is delayed or lost). This also runs
-                            // during a local solo bench reload: the last living partner may
-                            // die while we are reloading and must not be left "alive".
-                            foreach (var partner in _partners.Values)
-                            {
-                                partner.Alive = false;
-                            }
-                            GetOrCreatePartnerLocked(sender).Alive = false;
-                            _isPartnerAlive = false;
-                        }
-
-                        if (!alreadyWiping)
-                        {
-                            OnTeamWipeTriggered?.Invoke();
-                        }
+                        // A wipe packet is evidence that its sender died. Local death
+                        // and the remaining peers' life states must agree before reloading.
+                        RecordRemoteDeath(sender, packet.CoordinateX, packet.CoordinateY, announceWipe: false);
                         break;
 
                     case DeathEventType.BenchCheckpointUpdate:

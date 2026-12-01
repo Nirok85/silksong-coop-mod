@@ -11,5 +11,16 @@
     <Compile Include="../../src/SilksongCoop.Mod/Services/SessionService.cs" Link="Production/SessionService.cs" />
     <Compile Include="../../src/SilksongCoop.Mod/Services/ITransportService.cs" Link="Production/ITransportService.cs" />
     <Compile Include="../../src/SilksongCoop.Mod/Services/TransportService.cs" Link="Production/TransportService.cs" />
+    <Compile Include="../../src/SilksongCoop.Mod/Coordinators/ReviveLifecycleCoordinator.cs" Link="Production/Coordinators/ReviveLifecycleCoordinator.cs" />
+    <Compile Include="../../src/SilksongCoop.Mod/Hooks/DeathHooks.cs" Link="Production/Hooks/DeathHooks.cs" />
+    <Compile Include="../../src/SilksongCoop.Mod/State/RemoteApplyScope.cs" Link="Production/State/RemoteApplyScope.cs" />
+    <Compile Include="../../src/SilksongCoop.Mod/Services/DeathSyncManager.cs" Link="Production/Services/DeathSyncManager.cs" />
+    <Compile Include="../../src/SilksongCoop.Mod/Services/IGameplayActions.cs" Link="Production/Services/IGameplayActions.cs" />
+    <Compile Include="../../src/SilksongCoop.Mod/Services/ISyncOrchestrator.cs" Link="Production/Services/ISyncOrchestrator.cs" />
+    <Compile Include="../../src/SilksongCoop.Mod/Services/INetworkDiagnostics.cs" Link="Production/Services/INetworkDiagnostics.cs" />
+    <Compile Include="../../src/SilksongCoop.Mod/Services/PacketSender.cs" Link="Production/Services/PacketSender.cs" />
+    <Compile Include="../../src/SilksongCoop.Mod/Services/SpectatorState.cs" Link="Production/Services/SpectatorState.cs" />
+    <Compile Include="../SilksongCoop.Tests/TestHarness/MockNetworkTransport.cs" Link="TestHarness/MockNetworkTransport.cs" />
+    <Compile Include="../SilksongCoop.Tests/TestHarness/PairedTestTransport.cs" Link="TestHarness/PairedTestTransport.cs" />
   </ItemGroup>
 </Project>

@@ -571,6 +571,7 @@ namespace SilksongCoop.Tests.E2ERemediationTests
             var coordinator = new DeathLifecycleCoordinator();
             var peer = new NetworkPeerId(2);
 
+            coordinator.OnLocalPlayerDied(0f, 0f);
             coordinator.HandleDeathPacket(peer, new DeathLifecyclePacket
             {
                 EventType = DeathEventType.TeamWipeOccurred,

@@ -137,6 +137,7 @@ namespace SilksongCoop.Tests.State
             var coordinator = new DeathLifecycleCoordinator();
             var peer = Peer(2);
             coordinator.RegisterRemotePeer(peer);
+            coordinator.OnLocalPlayerDied(0f, 0f);
             int wiped = 0;
             coordinator.OnTeamWipeTriggered += () => wiped++;
 

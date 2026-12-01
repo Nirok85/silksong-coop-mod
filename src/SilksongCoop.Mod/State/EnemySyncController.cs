@@ -542,6 +542,11 @@ namespace SilksongCoop.Mod.State
             if (_pendingDeadEnemies.TryGetValue(packet.EnemyKey, out var priorClaim) && priorClaim.FromRemoteClaim)
                 RemovePendingDeadEnemy(packet.EnemyKey);
 
+            // Proximity fallback may match an object whose hierarchy key differs on
+            // this client. Both snapshots and hits must use the same local HP entry.
+            ulong matchedKey = GetKey(target);
+            if (matchedKey == 0) matchedKey = packet.EnemyKey;
+
             // The authority model is defined in docs/state-authority.md. While the host
             // actively simulates this enemy, its absolute HP is authoritative and every
             // other peer's hit is deferred: the host already received that hit and its
@@ -553,18 +558,14 @@ namespace SilksongCoop.Mod.State
             {
                 policy = RemoteHitPolicy.LocalHost;
             }
-            else if (!_service.HasFreshHostAuthority(packet.EnemyKey))
-            {
-                policy = RemoteHitPolicy.NoAuthority;
-            }
-            else if (session?.RemotePeerId.HasValue == true &&
-                     session.RemotePeerId.Value == sender)
+            else if (session?.RemotePeerId == sender)
             {
                 policy = RemoteHitPolicy.Authoritative;
             }
             else
             {
-                policy = RemoteHitPolicy.Deferred;
+                policy = _service.HasFreshHostAuthority(matchedKey)
+                    ? RemoteHitPolicy.Deferred : RemoteHitPolicy.NoAuthority;
             }
 
             bool wasDead = target.GetIsDead();
@@ -573,12 +574,12 @@ namespace SilksongCoop.Mod.State
             // with the value it is actually simulating so a divergent client cannot lower
             // or kill the enemy on its own; this is not a local hit event.
             if (localHost && !wasDead)
-                _service.NoteCurrentEnemyState(packet.EnemyKey, target.hp, dead: false);
+                _service.NoteCurrentEnemyState(matchedKey, target.hp, dead: false);
 
             // Only mark the packet as applied once the target was found. Otherwise the
             // service would reject every retry even though nothing was applied locally.
             if (!_service.TryAcceptRemoteHit(
-                    packet.EnemyKey,
+                    matchedKey,
                     packet.Hp,
                     dead,
                     packet.Damage,
@@ -1006,7 +1007,8 @@ namespace SilksongCoop.Mod.State
                 {
                     if (entry.IsDead)
                         CachePendingDeadEnemy(entry, packet.Header.Timestamp);
-                    else if (_service.TryAcceptSnapshot(entry.EnemyKey, entry.Hp, entry.IsDead, packet.Header.Timestamp))
+                    else if (_service.TryAcceptSnapshot(entry.EnemyKey, entry.Hp, entry.IsDead,
+                        packet.Header.Timestamp, packet.Header.TickSequence))
                     {
                         RemovePendingDeadEnemy(entry.EnemyKey);
                         _unloadedEnemyDamage.Forget(entry.EnemyKey);
@@ -1016,12 +1018,15 @@ namespace SilksongCoop.Mod.State
 
                 // A fresh snapshot for the loaded object supersedes a cached death (for
                 // example a boss-rush encounter that respawned the same boss).
-                if (!_service.TryAcceptSnapshot(entry.EnemyKey, entry.Hp, entry.IsDead, packet.Header.Timestamp))
+                ulong matchedKey = GetKey(target);
+                if (matchedKey == 0) matchedKey = entry.EnemyKey;
+                if (!_service.TryAcceptSnapshot(matchedKey, entry.Hp, entry.IsDead,
+                        packet.Header.Timestamp, packet.Header.TickSequence))
                     continue;
 
                 RemovePendingDeadEnemy(entry.EnemyKey);
                 _unloadedEnemyDamage.Forget(entry.EnemyKey);
-                ApplyEnemyState(entry.EnemyKey, target, entry.Hp, entry.IsDead, authoritative: true);
+                ApplyEnemyState(matchedKey, target, entry.Hp, entry.IsDead, authoritative: true);
             }
 
             if (_pendingDeadEnemies.Count > 0)

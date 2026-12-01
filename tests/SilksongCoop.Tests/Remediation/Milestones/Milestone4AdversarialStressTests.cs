@@ -46,15 +46,11 @@ namespace SilksongCoop.Tests
             Assert.Equal(DeathState.TeamWipe, harness.HostDeath.CurrentState);
             Assert.Equal(DeathState.TeamWipe, harness.ClientDeath.CurrentState);
 
-            // Crucial: Spectator time must NOT have had to expire!
-            Assert.True(harness.HostDeath.RemainingSpectatorTime > 20.0f,
-                $"Host remaining spectator time ({harness.HostDeath.RemainingSpectatorTime}) should be near 25s, not expired.");
-            Assert.True(harness.ClientDeath.RemainingSpectatorTime > 20.0f,
-                $"Client remaining spectator time ({harness.ClientDeath.RemainingSpectatorTime}) should be near 25s, not expired.");
-
-            // Both must have triggered team wipe
-            Assert.True(hostWipeCount >= 1, "Host must have triggered team wipe.");
-            Assert.True(clientWipeCount >= 1, "Client must have triggered team wipe.");
+            // Only packet delivery advanced. Neither player waited for the timer.
+            Assert.Equal(0f, harness.HostDeath.RemainingSpectatorTime);
+            Assert.Equal(0f, harness.ClientDeath.RemainingSpectatorTime);
+            Assert.Equal(1, hostWipeCount);
+            Assert.Equal(1, clientWipeCount);
         }
 
         [Fact]
@@ -286,7 +282,8 @@ namespace SilksongCoop.Tests
                 Epoch = 1
             };
 
-            // First TeamWipe packet triggers wipe
+            // First TeamWipe packet confirms the remaining player's death.
+            coordinator.OnLocalPlayerDied(0f, 0f);
             coordinator.HandleDeathPacket(peer, wipePacket);
             Assert.Equal(DeathState.TeamWipe, coordinator.CurrentState);
             Assert.Equal(1, wipeEvents);

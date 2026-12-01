@@ -15,6 +15,21 @@ namespace SilksongCoop.Mod
             public bool IsPeerReady(NetworkPeerId peer) => Ready;
         }
 
+        public static SilksongCoopPlugin? Instance { get; set; }
+        public SilksongCoop.Core.State.CoopSessionState? SessionState { get; init; }
+        public SilksongCoop.Core.State.DeathLifecycleCoordinator? DeathCoordinator { get; init; }
+        public Coordinators.ReviveLifecycleCoordinator? ReviveCoordinator { get; init; }
+        public TestVitals? VitalsSync => null;
+        public sealed class TestVitals
+        {
+            public void OnLocalHealthGained(int amount, int health) { }
+        }
+        public void BeginPlayerDeadHook() => ReviveCoordinator?.BeginPlayerDeadHook();
+        public void EndPlayerDeadHook() => ReviveCoordinator?.EndPlayerDeadHook();
+        public bool TryEnterSpectatorMode() => ReviveCoordinator?.TryEnterSpectatorMode() ?? false;
+        public void BroadcastBenchCheckpoint(string scene, string marker, int spawnType, bool facingRight) { }
+        public static void LogError(string message) => throw new InvalidOperationException(message);
+
         public ConfigPort DefaultUdpPortConfig { get; } = new();
         public TestHandshake HandshakeCoordinator { get; } = new();
         public string? SessionBindingError { get; set; }

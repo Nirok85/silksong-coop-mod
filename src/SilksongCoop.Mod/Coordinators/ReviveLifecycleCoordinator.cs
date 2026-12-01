@@ -31,18 +31,19 @@ namespace SilksongCoop.Mod.Coordinators
         private readonly ConfigEntry<float>? _reviveInvulnerabilityConfig;
 
         private readonly SpectatorState _spectator = new SpectatorState();
-        private bool _reviveInvulnerabilityActive;
+        private HeroController? _invulnerableHero;
+        private Coroutine? _invulnerabilityRoutine;
+        private int _recoveryGeneration;
+        private bool _benchRoutineAttached;
+        private bool _offlineBenchPending;
         private int _teamWipeInProgress;
         private bool _insidePlayerDeadHook;
         private bool _spectatorCameraFollow = true;
 
         public SpectatorState Spectator => _spectator;
-        public bool IsReviveInvulnerabilityActive
-        {
-            get => _reviveInvulnerabilityActive;
-            set => _reviveInvulnerabilityActive = value;
-        }
         public bool IsTeamWipeInProgress => Volatile.Read(ref _teamWipeInProgress) != 0;
+        internal bool HasBenchRespawnRoutine => _benchRoutineAttached;
+
         public bool SpectatorCameraFollow
         {
             get => _spectatorCameraFollow;
@@ -75,21 +76,63 @@ namespace SilksongCoop.Mod.Coordinators
 
         public void OnSessionStarted(bool isHost)
         {
-            ResetTeamWipeLatch();
-            _reviveInvulnerabilityActive = false;
-            _insidePlayerDeadHook = false;
+            OnSessionEnded();
             _spectatorCameraFollow = true;
         }
 
-        public void OnSessionEnded()
+        public void OnSessionEnded() => ResetRecovery(respawnSpectator: false);
+
+        internal void EndSessionRecovery(bool respawnSpectator)
         {
+            if (_sessionService.SessionState.IsConnected) return;
+            ResetRecovery(respawnSpectator);
+        }
+
+        private void ResetRecovery(bool respawnSpectator)
+        {
+            bool wasSpectating = _spectator.IsActive ||
+                _deathCoordinator.CurrentState == DeathState.Spectating ||
+                _deathCoordinator.CurrentState == DeathState.RespawningAtPartner;
+            bool recovering = wasSpectating || _offlineBenchPending || IsTeamWipeInProgress ||
+                _deathCoordinator.CurrentState == DeathState.TeamWipe;
+
+            // Invalidate all pending game coroutines before restoring the hero or resetting
+            // the core state. A subsequent connection may reuse the same peer/transport.
+            _recoveryGeneration++;
             ResetTeamWipeLatch();
-            _reviveInvulnerabilityActive = false;
+            _benchRoutineAttached = false;
+            _offlineBenchPending = false;
             _insidePlayerDeadHook = false;
-            if (_spectator.IsActive)
+            _deathCoordinator.SynchronizeEpochForNewSession();
+
+            CancelInvulnerability();
+            if (!recovering) return;
+            RestoreSpectatorComponents();
+            _spectator.IsActive = false;
+            var gm = GameManager.instance;
+            gm?.cameraCtrl?.camTarget?.EndFreeMode();
+            if (gm != null && gm.IsInSceneTransition) return; // The game owns a load already in flight.
+            if (respawnSpectator && wasSpectating && gm != null)
             {
-                ExitSpectatorMode();
+                HeroController.instance?.AffectedByGravity(true);
+                _offlineBenchPending = true;
+                gm.StartCoroutine(RunBenchRespawn(gm, gm.PlayerDead(1.5f), _recoveryGeneration, syncSession: false));
+                return;
             }
+
+            var hero = HeroController.instance;
+            if (hero == null || hero.gameObject == null) return;
+            hero.cState.dead = false;
+            hero.cState.hazardDeath = false;
+            hero.cState.recoiling = false;
+            hero.hero_state = GlobalEnums.ActorStates.idle;
+            hero.heroBox?.HeroBoxNormal();
+            hero.StartAnimationControlToIdle();
+            var data = PlayerData.instance;
+            if (data != null && data.health <= 0) hero.MaxHealthKeepBlue();
+            hero.AffectedByGravity(true);
+            hero.RegainControl(allowInput: true);
+            gm?.cameraCtrl?.PositionToHero(forceDirect: false);
         }
 
         public void Dispose()
@@ -126,12 +169,17 @@ namespace SilksongCoop.Mod.Coordinators
             }
         }
 
-        public void ResetTeamWipeLatch()
+        private void ResetTeamWipeLatch()
         {
             Interlocked.Exchange(ref _teamWipeInProgress, 0);
         }
 
-        public void BeginPlayerDeadHook() => _insidePlayerDeadHook = true;
+        public void BeginPlayerDeadHook()
+        {
+            _insidePlayerDeadHook = true;
+            float seconds = _reviveCooldownConfig?.Value ?? _deathCoordinator.ReviveCooldownDuration;
+            _deathCoordinator.ReviveCooldownDuration = float.IsFinite(seconds) ? seconds : 20f;
+        }
         public void EndPlayerDeadHook() => _insidePlayerDeadHook = false;
 
         public void EnterSpectatorMode() => TryEnterSpectatorMode();
@@ -193,14 +241,14 @@ namespace SilksongCoop.Mod.Coordinators
             try
             {
                 var hero = HeroController.instance;
+                RestoreSpectatorComponents();
+                _spectator.IsActive = false;
                 if (hero != null && hero.gameObject != null)
                 {
                     hero.AffectedByGravity(true);
                     hero.RegainControl(allowInput: true);
-                    RestoreSpectatorComponents();
                 }
 
-                _spectator.IsActive = false;
                 var camTarget = GameManager.instance?.cameraCtrl?.camTarget;
                 camTarget?.EndFreeMode();
                 GameManager.instance?.cameraCtrl?.PositionToHero(forceDirect: false);
@@ -316,7 +364,9 @@ namespace SilksongCoop.Mod.Coordinators
                 float invulnerabilitySeconds = Math.Clamp(
                     _reviveInvulnerabilityConfig?.Value ?? SafeGroundSolver.InvulnerabilityDuration,
                     0f, 10f);
-                _coroutineRunner.StartCoroutine(ReviveInvulnerabilityRoutine(hero, invulnerabilitySeconds));
+                CancelInvulnerability();
+                if (invulnerabilitySeconds > 0f)
+                    _invulnerabilityRoutine = _coroutineRunner.StartCoroutine(ReviveInvulnerabilityRoutine(hero, invulnerabilitySeconds));
 
                 _deathCoordinator.ConfirmReviveAtPartner(spawnPos.x, spawnPos.y);
                 session?.ReturnToActive();
@@ -365,7 +415,6 @@ namespace SilksongCoop.Mod.Coordinators
                 _menuUIProvider()?.SetStatusMessage(Loc.T(message));
             }
 
-            ExitSpectatorMode();
             _deathCoordinator.FailReviveAtPartner();
             _deathCoordinator.BeginSoloBenchRespawn();
             return false;
@@ -400,43 +449,65 @@ namespace SilksongCoop.Mod.Coordinators
             }
         }
 
-        public void OnBenchRespawnCompleted()
+        internal IEnumerator TrackBenchRespawn(GameManager gm, IEnumerator original)
+        {
+            if (!IsTeamWipeInProgress) return original;
+            _benchRoutineAttached = true;
+            if (_spectator.IsActive)
+            {
+                RestoreSpectatorComponents();
+                HeroController.instance?.AffectedByGravity(true);
+                gm.cameraCtrl?.camTarget?.EndFreeMode();
+            }
+            return RunBenchRespawn(gm, original, _recoveryGeneration, syncSession: true);
+        }
+
+        private IEnumerator RunBenchRespawn(GameManager gm, IEnumerator original, int generation, bool syncSession)
         {
             try
             {
-                Interlocked.Exchange(ref _teamWipeInProgress, 0);
+                while (generation == _recoveryGeneration && original.MoveNext())
+                    yield return original.Current;
+            }
+            finally
+            {
+                (original as IDisposable)?.Dispose();
+            }
 
-                if (_spectator.IsActive)
-                {
-                    _spectator.IsActive = false;
-                    var heroRestore = HeroController.instance;
-                    if (heroRestore != null && heroRestore.gameObject != null)
-                    {
-                        heroRestore.AffectedByGravity(true);
-                        heroRestore.RegainControl(allowInput: true);
-                        RestoreSpectatorComponents();
-                    }
-                }
+            if (generation != _recoveryGeneration) yield break;
+            if (!syncSession)
+            {
+                _offlineBenchPending = false;
+                yield break;
+            }
 
-                var camTarget = GameManager.instance?.cameraCtrl?.camTarget;
-                camTarget?.EndFreeMode();
+            // ReadyForRespawn starts the load. Wait for the game to restore the new
+            // hero before publishing alive, including a reload of the same room.
+            yield return null;
+            while (generation == _recoveryGeneration && gm != null &&
+                (gm.IsInSceneTransition || gm.RespawningHero || HeroController.instance?.CanInput() != true))
+            {
+                yield return null;
+            }
 
+            if (generation == _recoveryGeneration && gm != null && _sessionService.SessionState.IsConnected)
+                OnBenchRespawnCompleted();
+        }
+
+        private void OnBenchRespawnCompleted()
+        {
+            try
+            {
+                if (_spectator.IsActive) ExitSpectatorMode();
+                ResetTeamWipeLatch();
+                _benchRoutineAttached = false;
+                _sessionService.SessionState.ReturnToActive();
                 _deathCoordinator.ResetAfterBenchRespawn();
                 _deathCoordinator.BroadcastEpochSync();
-                _sessionService.SessionState?.ReturnToActive();
-
-                var hero = HeroController.instance;
-                if (hero != null && hero.gameObject != null)
-                {
-                    hero.cState.dead = false;
-                    hero.cState.hazardDeath = false;
-                }
 
                 var pd = PlayerData.instance;
                 if (pd != null)
-                {
                     SilksongCoopPlugin.Instance?.VitalsSync?.OnLocalHealthGained(pd.health, pd.health);
-                }
             }
             catch (Exception ex)
             {
@@ -446,7 +517,7 @@ namespace SilksongCoop.Mod.Coordinators
 
         private IEnumerator ReviveInvulnerabilityRoutine(HeroController hero, float duration)
         {
-            _reviveInvulnerabilityActive = true;
+            _invulnerableHero = hero;
             hero.SetDamageMode(GlobalEnums.DamageMode.HAZARD_ONLY);
             hero.cState.invulnerable = true;
             var pulse = hero.GetComponent<InvulnerablePulse>();
@@ -459,36 +530,40 @@ namespace SilksongCoop.Mod.Coordinators
                 SilksongCoopPlugin.LogWarn($"[ReviveCoordinator] Failed to start invulnerable pulse: {ex.Message}");
             }
 
+            float elapsed = 0f;
+            while (elapsed < duration && hero != null)
+            {
+                yield return null;
+                elapsed += Time.unscaledDeltaTime;
+            }
+            _invulnerabilityRoutine = null;
+            RestoreDamageMode();
+        }
+
+        private void CancelInvulnerability()
+        {
+            if (_invulnerabilityRoutine != null)
+                _coroutineRunner.StopCoroutine(_invulnerabilityRoutine);
+            _invulnerabilityRoutine = null;
+            RestoreDamageMode();
+        }
+
+        private void RestoreDamageMode()
+        {
+            var hero = _invulnerableHero;
+            _invulnerableHero = null;
+            if (hero == null || hero.gameObject == null) return;
+            hero.cState.invulnerable = false;
+            hero.cState.recoiling = false;
+            hero.SetDamageMode(GlobalEnums.DamageMode.FULL_DAMAGE);
             try
             {
-                float elapsed = 0f;
-                while (elapsed < duration)
-                {
-                    if (hero == null || hero.gameObject == null)
-                        yield break;
-                    yield return null;
-                    elapsed += Time.unscaledDeltaTime;
-                }
-            }
-            finally
-            {
-                _reviveInvulnerabilityActive = false;
-            }
-
-            if (hero == null || hero.gameObject == null) yield break;
-
-            try
-            {
-                pulse?.StopInvulnerablePulse();
+                hero.GetComponent<InvulnerablePulse>()?.StopInvulnerablePulse();
             }
             catch (Exception ex)
             {
                 SilksongCoopPlugin.LogWarn($"[ReviveCoordinator] Failed to stop invulnerable pulse: {ex.Message}");
             }
-
-            hero.cState.invulnerable = false;
-            hero.cState.recoiling = false;
-            hero.SetDamageMode(GlobalEnums.DamageMode.FULL_DAMAGE);
         }
     }
 }

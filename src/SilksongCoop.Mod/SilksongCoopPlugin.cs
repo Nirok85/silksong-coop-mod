@@ -643,21 +643,6 @@ namespace SilksongCoop.Mod
             EnemySync?.ResetSession();
             QuestStateSync?.ResetSession();
             VitalsSync?.ClearRemotePeers();
-            DeathCoordinator?.ClearRemotePeers();
-
-            if (_reviveInvulnerabilityActive)
-            {
-                var hero = HeroController.instance;
-                if (hero != null && hero.gameObject != null)
-                {
-                    hero.cState.invulnerable = false;
-                    hero.cState.recoiling = false;
-                    hero.SetDamageMode(GlobalEnums.DamageMode.FULL_DAMAGE);
-                    var pulse = hero.GetComponent<InvulnerablePulse>();
-                    pulse?.StopInvulnerablePulse();
-                }
-                _reviveInvulnerabilityActive = false;
-            }
         }
 
         /// <summary>
@@ -674,27 +659,11 @@ namespace SilksongCoop.Mod
         {
             try
             {
-                bool recoveringFromSpectator =
-                    DeathCoordinator?.CurrentState == DeathState.Spectating ||
-                    DeathCoordinator?.CurrentState == DeathState.RespawningAtPartner;
-
+                ReviveCoordinator?.EndSessionRecovery(respawnSpectator);
                 ResetSessionPeers();
                 ResetDesyncTracking();
                 EventBus?.Publish(new SessionEndedEvent { Reason = reason });
                 MenuUI?.Diagnostics?.OnSessionEnded();
-
-                bool isWipeOrRecoveryActive = IsTeamWipeInProgress ||
-                    DeathCoordinator?.CurrentState == DeathState.TeamWipe;
-
-                if ((recoveringFromSpectator || Spectator.IsActive) && !isWipeOrRecoveryActive)
-                {
-                    ExitSpectatorMode();
-                    if (respawnSpectator) TriggerTeamWipe();
-                }
-                else if (Spectator.IsActive)
-                {
-                    ExitSpectatorMode();
-                }
 
                 RefreshLocalVisuals(false);
                 MenuUI?.SetStatusMessage(Loc.T("Disconnected"));
@@ -1143,39 +1112,6 @@ namespace SilksongCoop.Mod
         /// invulnerability are applied by this plugin, and their normal cleanup runs only
         /// when the corresponding coroutine finishes.
         /// </summary>
-        private void RestoreGameplayStateForTeardown()
-        {
-            try
-            {
-                if (Spectator.IsActive ||
-                    DeathCoordinator?.CurrentState == DeathState.Spectating ||
-                    DeathCoordinator?.CurrentState == DeathState.RespawningAtPartner ||
-                    DeathCoordinator?.CurrentState == DeathState.TeamWipe)
-                {
-                    ExitSpectatorMode();
-                }
-
-                // Only undo the damage mode this plugin applied. The game may own
-                // HAZARD_ONLY/FULL_DAMAGE for its own hazard or scripted sequence.
-                if (!_reviveInvulnerabilityActive) return;
-
-                var hero = HeroController.instance;
-                if (hero == null || hero.gameObject == null) return;
-
-                hero.cState.invulnerable = false;
-                hero.cState.recoiling = false;
-                hero.SetDamageMode(GlobalEnums.DamageMode.FULL_DAMAGE);
-                _reviveInvulnerabilityActive = false;
-
-                var pulse = hero.GetComponent<InvulnerablePulse>();
-                pulse?.StopInvulnerablePulse();
-            }
-            catch (Exception ex)
-            {
-                Logger.LogWarning($"[Coop] Failed restoring hero state on unload: {ex.Message}");
-            }
-        }
-
         private static void DestroyPersistentObject(Component? component)
         {
             try
@@ -1193,13 +1129,8 @@ namespace SilksongCoop.Mod
         {
             try
             {
+                ReviveCoordinator?.OnSessionEnded();
                 StopAllCoroutines();
-
-                // StopAllCoroutines() also cancels ReviveInvulnerabilityRoutine, whose
-                // cleanup lives after the wait loop. Restore the hero explicitly so a
-                // plugin unload cannot leave it invulnerable, physics-disabled or without
-                // control when the plugin is removed/reloaded.
-                RestoreGameplayStateForTeardown();
 
                 // Unsubscribe managers before disposing transports so no callback can run
                 // against a half-torn-down session.

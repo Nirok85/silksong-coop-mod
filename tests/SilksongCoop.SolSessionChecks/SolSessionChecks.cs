@@ -16,7 +16,8 @@ FailedBindEndsExactlyOnce();
 LobbyAndPeerReadinessAreDifferent();
 RoomCodeSurvivesRealUdpReconnect();
 DirectHostAcceptsResolvedIpv4();
-Console.WriteLine("SolSessionChecks: 8/8 passed.");
+SolReviveChecks.Run();
+Console.WriteLine("SolSessionChecks: session and revive checks passed.");
 
 static void BackupConfirmationGatesHostAndJoin()
 {

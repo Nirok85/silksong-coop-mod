@@ -52,6 +52,8 @@ namespace SilksongCoop.Core.State
             public int LastHp;
             public bool Dead;
             public uint LastSnapshotTimestamp;
+            public uint? LastHostSnapshotSequence;
+            public uint? LastHostHitSequence;
             public Dictionary<ulong, uint>? LastSequenceBySender;
             public bool HostAuthoritative;
             public int LastHostAuthorityTick;
@@ -291,7 +293,7 @@ namespace SilksongCoop.Core.State
             return AcceptRemoteHitCore(
                 enemyKey, hp, dead, damage, senderId, sequence,
                 additive: true, allowLethal: allowLethal, confirmRemoteDeaths: false,
-                out resultingHp);
+                authoritative: false, out resultingHp);
         }
 
         /// <summary>
@@ -324,6 +326,7 @@ namespace SilksongCoop.Core.State
                 additive: policy != RemoteHitPolicy.Authoritative,
                 allowLethal: true,
                 confirmRemoteDeaths: policy == RemoteHitPolicy.LocalHost,
+                authoritative: policy == RemoteHitPolicy.Authoritative,
                 out resultingHp);
         }
 
@@ -337,6 +340,7 @@ namespace SilksongCoop.Core.State
             bool additive,
             bool allowLethal,
             bool confirmRemoteDeaths,
+            bool authoritative,
             out int resultingHp)
         {
             resultingHp = hp;
@@ -352,6 +356,10 @@ namespace SilksongCoop.Core.State
                 }
 
                 if (entry.Dead) return false;
+                if (authoritative &&
+                    (IsAtOrBefore(sequence, entry.LastHostSnapshotSequence) ||
+                     IsAtOrBefore(sequence, entry.LastHostHitSequence)))
+                    return false;
 
                 // Sequence deduplication runs before the death branch: a stale death packet
                 // must not override a newer hit, and a duplicate death from the same sender
@@ -375,6 +383,13 @@ namespace SilksongCoop.Core.State
                         entry.LastSequenceBySender.Clear();
                     }
                     entry.LastSequenceBySender[senderId] = sequence;
+                }
+
+                if (authoritative)
+                {
+                    entry.HostAuthoritative = true;
+                    entry.LastHostAuthorityTick = Environment.TickCount;
+                    entry.LastHostHitSequence = sequence;
                 }
 
                 if (dead && confirmRemoteDeaths)
@@ -546,7 +561,7 @@ namespace SilksongCoop.Core.State
         /// Accepts an authoritative host snapshot entry. Older snapshots are rejected; a dead
         /// enemy is never resurrected by a stale snapshot.
         /// </summary>
-        public bool TryAcceptSnapshot(ulong enemyKey, int hp, bool dead, uint timestamp)
+        public bool TryAcceptSnapshot(ulong enemyKey, int hp, bool dead, uint timestamp, uint? hostSequence = null)
         {
             if (enemyKey == 0) return false;
 
@@ -559,7 +574,12 @@ namespace SilksongCoop.Core.State
                     entry = new Entry { HasState = false };
                 }
 
-                if (entry.LastSnapshotTimestamp != 0)
+                if (hostSequence.HasValue &&
+                    (IsAtOrBefore(hostSequence.Value, entry.LastHostSnapshotSequence) ||
+                     IsAtOrBefore(hostSequence.Value, entry.LastHostHitSequence)))
+                    return false;
+
+                if (!hostSequence.HasValue && entry.LastSnapshotTimestamp != 0)
                 {
                     int diff = unchecked((int)(timestamp - entry.LastSnapshotTimestamp));
                     if (diff <= 0) return false;
@@ -585,6 +605,7 @@ namespace SilksongCoop.Core.State
 
                 entry.HasState = true;
                 entry.LastSnapshotTimestamp = timestamp;
+                entry.LastHostSnapshotSequence = hostSequence;
                 entry.HostAuthoritative = true;
                 entry.LastHostAuthorityTick = Environment.TickCount;
                 entry.LastSnapshotOrder = ++_stateOrder;
@@ -594,5 +615,7 @@ namespace SilksongCoop.Core.State
                 return true;
             }
         }
+        private static bool IsAtOrBefore(uint sequence, uint? previous) =>
+            previous.HasValue && unchecked((int)(sequence - previous.Value)) <= 0;
     }
 }

@@ -45,11 +45,15 @@ namespace SilksongCoop.Mod.Hooks
                 var coordinator = plugin.DeathCoordinator;
                 if (coordinator == null) return true;
 
-                // Guard against TeamWipe re-entrancy: allow standard bench reload coroutine to execute
-                if (coordinator.CurrentState == DeathState.TeamWipe)
+                if (plugin.ReviveCoordinator.HasBenchRespawnRoutine ||
+                    coordinator.CurrentState == DeathState.Spectating ||
+                    coordinator.CurrentState == DeathState.RespawningAtPartner)
                 {
-                    return true;
+                    __result = EmptyRoutine();
+                    return false;
                 }
+                // A coordinator-triggered wipe enters the game's own bench reload.
+                if (coordinator.CurrentState == DeathState.TeamWipe) return true;
 
                 var hero = HeroController.instance;
                 Vector3 pos = (hero != null && hero.gameObject != null) ? hero.transform.position : Vector3.zero;
@@ -90,25 +94,13 @@ namespace SilksongCoop.Mod.Hooks
             yield break;
         }
 
-        /// <summary>
-        /// Hook that fires after the player is ready for respawn at a bench.
-        /// </summary>
         [HarmonyPostfix]
-        [HarmonyPatch(typeof(GameManager), nameof(GameManager.ReadyForRespawn))]
-        public static void PostfixReadyForRespawn()
+        [HarmonyPatch(typeof(GameManager), nameof(GameManager.PlayerDead))]
+        public static void PostfixPlayerDead(GameManager __instance, bool __runOriginal, ref IEnumerator __result)
         {
             var plugin = SilksongCoopPlugin.Instance;
-            if (plugin == null) return;
-
-            // Issue #2.2: a disconnect during spectator mode starts a local bench wipe and
-            // then tears the session down. The old IsConnected-only gate skipped this
-            // callback, so _teamWipeInProgress stayed latched until the game restarted.
-            if (plugin.SessionState?.IsConnected != true && !plugin.IsTeamWipeInProgress)
-            {
-                return;
-            }
-
-            plugin.OnBenchRespawnCompleted();
+            if (__runOriginal && plugin?.SessionState?.IsConnected == true && plugin.ReviveCoordinator != null)
+                __result = plugin.ReviveCoordinator.TrackBenchRespawn(__instance, __result);
         }
 
         /// <summary>

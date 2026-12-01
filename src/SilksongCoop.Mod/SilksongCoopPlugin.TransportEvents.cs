@@ -55,14 +55,7 @@ namespace SilksongCoop.Mod
 
                     if (firstPeer)
                     {
-                        // Issue #2.2: never inherit a wipe/spectator latch from the previous
-                        // session. If the old session ended mid-wipe, this flag stayed set until
-                        // the game was restarted and every later team wipe silently no-oped.
-                        ReviveCoordinator?.ResetTeamWipeLatch();
-                        // Clearing the flag without restoring the hero would leave it with
-                        // gravity/colliders/rendering disabled if a reconnect raced the bench
-                        // reload. ExitSpectatorMode performs the actual restore.
-                        if (Spectator.IsActive) ExitSpectatorMode();
+                        ReviveCoordinator?.OnSessionStarted(transport.IsHost);
                         InventoryCoordinator?.OnSessionStarted(transport.IsHost);
                         _inventorySyncManager?.OnSessionStarted(transport.IsHost);
                         EnemySync?.ResetSession();
@@ -100,7 +93,6 @@ namespace SilksongCoop.Mod
                     {
                         CloneSpawner.ResetAllClones();
                         RefreshLocalVisuals(!transport.IsHost);
-                        DeathCoordinator?.SynchronizeEpochForNewSession();
                     }
                     CloneSpawner.SpawnRemotePlayer(peer, remoteIsPlayer2);
                     DeathCoordinator?.RegisterRemotePeer(peer);
@@ -167,18 +159,8 @@ namespace SilksongCoop.Mod
                             : SessionState.CurrentRoomCode);
                     string? hostRoomCode = wasHost ? SessionState.CurrentRoomCode : null;
 
-                    // CRIT-02: If partner disconnected while local player was spectating/pending revive,
-                    // the local player must fall back to a bench respawn to avoid a perma-softlock.
-                    // The session is torn down FIRST: while still "connected", TriggerTeamWipe's
-                    // PlayerDead coroutine re-enters DeathHooks.PrefixPlayerDead, which sees a
-                    // Spectating coordinator and suppresses the bench reload (entering spectator
-                    // mode again) — leaving the hero without controls/colliders. After
-                    // SetDisconnected the prefix takes the normal "not connected" path.
-                    bool recoveringFromSpectator =
-                        DeathCoordinator?.CurrentState == DeathState.Spectating ||
-                        DeathCoordinator?.CurrentState == DeathState.RespawningAtPartner;
-
                     SessionState.SetDisconnected(reason);
+                    ReviveCoordinator?.EndSessionRecovery(respawnSpectator: true);
                     ResetDesyncTracking();
                     _vitalsSyncManager?.OnSessionEnded();
                     _inventorySyncManager?.OnSessionEnded();
@@ -189,7 +171,6 @@ namespace SilksongCoop.Mod
                     // teardown; drop every clone, not just the first event's peer.
                     CloneSpawner?.ResetAllClones();
                     RefreshLocalVisuals(false);
-                    DeathCoordinator?.ClearRemotePeers();
 
                     // Multi-peer safe: If other peers remain connected in a 3+ session, only reset this peer's state.
                     if (SessionState.RemotePeerIds.Count > 1)
@@ -206,20 +187,6 @@ namespace SilksongCoop.Mod
                     }
                     EnemySync?.ResetSession();
                     QuestStateSync?.ResetSession();
-
-                    bool isWipeOrRecoveryActive = IsTeamWipeInProgress ||
-                        DeathCoordinator?.CurrentState == DeathState.TeamWipe;
-
-                    if (recoveringFromSpectator && !isWipeOrRecoveryActive)
-                    {
-                        Logger.LogWarning("[Coop] Partner disconnected while in spectator mode. Exiting spectator and respawning at bench.");
-                        ExitSpectatorMode();
-                        TriggerTeamWipe();
-                    }
-                    else if (Spectator.IsActive)
-                    {
-                        ExitSpectatorMode();
-                    }
 
                     // A UDP host keeps its socket bound after a peer timeout (so the guest
                     // can reconnect). Do not leave the UI in "Disconnected" with the room

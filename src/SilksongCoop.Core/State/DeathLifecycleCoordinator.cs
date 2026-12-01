@@ -355,6 +355,11 @@ namespace SilksongCoop.Core.State
         /// </summary>
         public void OnRemotePartnerDied(NetworkPeerId peer, float partnerDeathX, float partnerDeathY)
         {
+            RecordRemoteDeath(peer, partnerDeathX, partnerDeathY, announceWipe: true);
+        }
+
+        private void RecordRemoteDeath(NetworkPeerId peer, float x, float y, bool announceWipe)
+        {
             try
             {
                 bool enterWipe;
@@ -362,19 +367,28 @@ namespace SilksongCoop.Core.State
                 {
                     var partner = GetOrCreatePartnerLocked(peer);
                     partner.Alive = false;
-                    partner.X = partnerDeathX;
-                    partner.Y = partnerDeathY;
+                    partner.X = x;
+                    partner.Y = y;
 
-                    bool anyAlive = AnyPartnerAliveLocked();
-                    _isPartnerAlive = anyAlive;
-                    enterWipe = !anyAlive &&
+                    _isPartnerAlive = AnyPartnerAliveLocked();
+                    if (!_isPartnerAlive && _currentState == DeathState.TeamWipe)
+                        _pendingSoloBenchRespawn = false;
+                    enterWipe = !_isPartnerAlive &&
                                 (_currentState == DeathState.Spectating ||
                                  _currentState == DeathState.RespawningAtPartner);
+                    if (enterWipe)
+                    {
+                        _currentState = DeathState.TeamWipe;
+                        _remainingSpectatorTime = 0f;
+                        _reviveTargetPeer = null;
+                    }
                 }
 
                 if (enterWipe)
                 {
-                    EnterTeamWipe(partnerDeathX, partnerDeathY);
+                    OnTeamWipeTriggered?.Invoke();
+                    if (announceWipe)
+                        SendBenchRespawnPacket(teamWipe: true);
                 }
             }
             catch (Exception ex)
@@ -817,7 +831,7 @@ namespace SilksongCoop.Core.State
                     _remainingSpectatorTime = 0f;
                     _reviveTargetPeer = null;
                     _adoptedEpochDuringRespawn = false;
-                    _pendingSoloBenchRespawn = !notifyPartner && !notifyImmediately;
+                    _pendingSoloBenchRespawn = !notifyPartner && !notifyImmediately && IsPartnerAlive;
 
                     if (notifyPartner)
                     {

@@ -270,7 +270,7 @@ namespace SilksongCoop.Tests.State
         }
 
         [Fact]
-        public void IncomingTeamWipe_MarksEveryRegisteredPeerDead()
+        public void IncomingTeamWipe_WaitsForOtherPeersToBeConfirmedDead()
         {
             var coordinator = new DeathLifecycleCoordinator();
             var sender = Peer(2);
@@ -278,9 +278,14 @@ namespace SilksongCoop.Tests.State
             coordinator.RegisterRemotePeer(sender);
             coordinator.RegisterRemotePeer(other);
 
+            coordinator.OnLocalPlayerDied(1f, 2f);
             coordinator.HandleDeathPacket(sender, Packet(DeathEventType.TeamWipeOccurred, epoch: 1));
 
             Assert.False(coordinator.IsRemotePeerAlive(sender));
+            Assert.True(coordinator.IsRemotePeerAlive(other));
+            Assert.Equal(DeathState.Spectating, coordinator.CurrentState);
+
+            coordinator.HandleDeathPacket(other, Packet(DeathEventType.SoloDeathOccurred, epoch: 1));
             Assert.False(coordinator.IsRemotePeerAlive(other));
             Assert.False(coordinator.IsPartnerAlive);
             Assert.Equal(DeathState.TeamWipe, coordinator.CurrentState);

@@ -208,11 +208,8 @@ namespace SilksongCoop.Core.Networking
 
             IsConnected = false;
             var peer = _peer;
-            if (SimulatesFailures || peer?.SimulatesFailures == true)
-            {
-                ClearDeliveryState();
-                peer?.ClearDeliveryState();
-            }
+            ClearDeliveryState();
+            peer?.ClearDeliveryState();
             if (peer != null && peer.IsConnected)
             {
                 peer.IsConnected = false;
