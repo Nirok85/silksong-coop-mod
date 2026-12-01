@@ -1,7 +1,7 @@
 # Verifies release archives, managed metadata, symbols, and config preservation.
 [CmdletBinding()]
 param(
-    [ValidatePattern('^\d+\.\d+\.\d+$')]
+    [ValidateScript({ $_ -cmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[1-9][0-9]*)?$' })]
     [string]$Version,
     [string]$Directory,
     [switch]$SkipBundle,
@@ -13,10 +13,12 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 . (Join-Path $PSScriptRoot 'release-artifact-layout.ps1')
 . (Join-Path $PSScriptRoot 'release-binary-metadata.ps1')
-$project = [xml](Get-Content -LiteralPath (Join-Path $root 'src/SilksongCoop.Mod/SilksongCoop.Mod.csproj') -Raw)
-$projectVersion = [string]($project.Project.PropertyGroup | Where-Object Version | Select-Object -First 1).Version
-if ([string]::IsNullOrWhiteSpace($Version)) { $Version = $projectVersion }
-if ($Version -cne $projectVersion) { throw "Artifact version $Version differs from Mod project version $projectVersion" }
+# Tag-driven verification must work from a checkout at a different version.
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    $project = [xml](Get-Content -LiteralPath (Join-Path $root 'src/SilksongCoop.Mod/SilksongCoop.Mod.csproj') -Raw)
+    $Version = [string]($project.Project.PropertyGroup | Where-Object Version | Select-Object -First 1).Version
+}
+$binaryVersion = ($Version -split '-', 2)[0]
 if ([string]::IsNullOrWhiteSpace($Directory)) { $Directory = Join-Path $root 'dist' }
 $Directory = (Resolve-Path -LiteralPath $Directory).Path
 $archiveNames = @(Get-ReleaseArchiveNames $Version (-not $SkipBundle))
@@ -48,7 +50,7 @@ function Assert-ThunderstoreMetadata([IO.Compression.ZipArchive]$Archive) {
     try { $metadata = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
     $template = Get-Content -LiteralPath (Join-Path $root 'assets/manifest.json') -Raw | ConvertFrom-Json
     $url = $null
-    if ($metadata.name -cne 'SilksongCoop' -or $metadata.version_number -cne $Version -or
+    if ($metadata.name -cne 'SilksongCoop' -or $metadata.version_number -cne $binaryVersion -or
         -not [Uri]::TryCreate([string]$metadata.website_url, [UriKind]::Absolute, [ref]$url) -or
         $url.Scheme -ne 'https' -or
         $metadata.description -isnot [string] -or [string]::IsNullOrWhiteSpace($metadata.description) -or
@@ -119,7 +121,7 @@ try {
                 $referenceHashes[$file] = $hash
             }
             foreach ($assembly in @('SilksongCoop.Mod', 'SilksongCoop.Core')) {
-                Assert-ReleaseBinary (Join-Path $stage "$assembly.dll") (Join-Path $stage "$assembly.pdb") $Version $ExpectedCommit
+                Assert-ReleaseBinary (Join-Path $stage "$assembly.dll") (Join-Path $stage "$assembly.pdb") $binaryVersion $ExpectedCommit
             }
             if ($prefix -ceq 'plugins/SilksongCoop') { Assert-ThunderstoreMetadata $zip }
         } finally { $zip.Dispose() }

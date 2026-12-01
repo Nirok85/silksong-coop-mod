@@ -21,6 +21,7 @@ internal static class SolReviveChecks
         ReconnectWhileSpectating();
         ReconnectDuringSoloBench();
         ReviveSettingsAndCleanup();
+        BenchRespawnTimeoutReleasesLatchWithoutMarkingAlive();
     }
 
     private static void SoloFallback(bool partnerLeaves)
@@ -147,6 +148,35 @@ internal static class SolReviveChecks
         link.Reconnect();
         Ensure(!first.Hero.cState.invulnerable && first.Hero.DamageMode == GlobalEnums.DamageMode.FULL_DAMAGE,
             "Reconnect left temporary damage mode active");
+    }
+
+    private static void BenchRespawnTimeoutReleasesLatchWithoutMarkingAlive()
+    {
+        using var link = new PairedTestTransport();
+        using var first = new Client(link.Host);
+        using var second = new Client(link.Client);
+        Wipe(link, first, second);
+
+        // Step well past BenchControlReturnTimeoutSeconds (20s at 0.1s/step) without returning hero control.
+        for (int i = 0; i < 210; i++)
+            first.StepGame();
+        link.AdvanceDelivery(25);
+
+        Ensure(first.Death.CurrentState == DeathState.TeamWipe,
+            "Bench control timeout must not declare the hero alive.");
+        Ensure(!second.Death.IsPartnerAlive &&
+            second.Received.Count(t => t == DeathEventType.BenchCheckpointUpdate || t == DeathEventType.SoloBenchRespawn) == 0,
+            "Bench control timeout must not announce bench respawn completion to partners.");
+
+        // Latch was released in finally so a subsequent bench respawn routine can still run cleanly.
+        first.ReenterDeathHook();
+        first.StepGame();
+        first.FinishBench();
+        second.StepGame();
+        second.FinishBench();
+        link.AdvanceDelivery(25);
+        Ensure(first.Game.BenchLoads == 2 && first.Death.CurrentState == DeathState.Alive && second.Death.IsPartnerAlive,
+            "Released bench latch must allow a subsequent respawn to finish cleanly.");
     }
 
     private static void Wipe(PairedTestTransport link, Client first, Client second)

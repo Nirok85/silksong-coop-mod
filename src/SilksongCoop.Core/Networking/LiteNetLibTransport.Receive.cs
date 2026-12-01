@@ -439,11 +439,17 @@ namespace SilksongCoop.Core.Networking
                             _isConnected = false;
                             _remoteEndPoint = null;
                             _remotePeerId = null;
+                            var reason = !IsHost && payload.Length == 1 &&
+                                payload[0] == (byte)DisconnectReason.ReliableQueueExhausted
+                                ? DisconnectReason.ReliableQueueExhausted
+                                : DisconnectReason.PeerDisconnected;
+                            _rateLimiter.RemovePeer(peer);
                             ResetSessionState();
+                            if (!IsHost) CloseSocket();
                             // BUG-02: defer the event - the handler re-enters the transport
                             // (TriggerTeamWipe -> ExitSpectatorMode -> Disconnect) and must
                             // not run while _lock is held.
-                            _pendingEvents.Enqueue(new DeferredEvent(DeferredEventKind.PeerDisconnected, peer, DisconnectReason.PeerDisconnected, generation: _sessionGeneration));
+                            _pendingEvents.Enqueue(new DeferredEvent(DeferredEventKind.PeerDisconnected, peer, reason, generation: _sessionGeneration));
                         }
                         break;
                 }

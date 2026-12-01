@@ -39,6 +39,45 @@ namespace SilksongCoop.Tests.EndToEnd
             Assert.True(client is IReliableDropDiagnostics);
         }
 
+        [Fact]
+        public void QueuedHostDisconnect_ReportsOverflowAndClosesGuestSocket()
+        {
+            using var host = new LiteNetLibTransport(1, "Host") { QueueReliableWhenBusy = true };
+            using var client = new LiteNetLibTransport(2, "Client");
+            host.StartHost(0);
+            int port = host.BoundPort;
+            string invite = RoomCodeCodec.EncodeWithSecret(System.Net.IPAddress.Loopback, port);
+            host.SetRoomCode(invite);
+            client.Connect(invite);
+            PumpUntil(() => host.IsConnected && client.IsConnected, host, client, maxMs: 3000);
+            Assert.True(host.IsConnected);
+            Assert.True(client.IsConnected);
+
+            var hostReason = DisconnectReason.None;
+            var clientReason = DisconnectReason.None;
+            host.OnPeerDisconnected += (_, reason) => hostReason = reason;
+            client.OnPeerDisconnected += (_, reason) => clientReason = reason;
+
+            byte[] payload = BitConverter.GetBytes(123456);
+            for (int i = 0; i < NetworkLimits.ReliableBacklogCap; i++)
+                Assert.True(host.Send(client.LocalPeerId, payload, 0, payload.Length, DeliveryMethod.ReliableOrdered, 1));
+            // Drain the receive socket so the final control frame has room. The host
+            // won't process the ACKs until the overflow has been handled.
+            client.PollEvents();
+            for (int i = 0; i < 8192; i++)
+            {
+                if (!host.Send(client.LocalPeerId, payload, 0, payload.Length, DeliveryMethod.ReliableOrdered, 1))
+                    break;
+            }
+
+            PumpUntil(() => hostReason != DisconnectReason.None && clientReason != DisconnectReason.None,
+                host, client, maxMs: 3000);
+            Assert.Equal(DisconnectReason.ReliableQueueExhausted, hostReason);
+            Assert.Equal(DisconnectReason.ReliableQueueExhausted, clientReason);
+            Assert.Equal(0, client.BoundPort);
+            Assert.Equal(port, host.BoundPort);
+        }
+
         private static void PumpUntil(Func<bool> condition, LiteNetLibTransport host, LiteNetLibTransport client, int maxMs)
         {
             var deadline = DateTime.UtcNow.AddMilliseconds(maxMs);

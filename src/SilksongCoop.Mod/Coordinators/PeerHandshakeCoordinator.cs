@@ -41,7 +41,7 @@ namespace SilksongCoop.Mod.Coordinators
         private readonly Dictionary<NetworkPeerId, BenchCheckpointSyncPacket> _pendingCheckpoints = new();
         private readonly Dictionary<NetworkPeerId, WalletSeedRetryState> _walletSeedOutstanding = new();
         private readonly WalletSeedAssembler _walletSeedAssembler = new();
-        private readonly Dictionary<NetworkPeerId, (float Deadline, float NextAttempt, CatchUpChannels Sent)> _catchUpMarkers = new();
+        private readonly Dictionary<NetworkPeerId, (float NextAttempt, CatchUpChannels Sent)> _catchUpMarkers = new();
 
         private string? _walletRoom;
         private SaveSharing _walletSharing;
@@ -57,6 +57,7 @@ namespace SilksongCoop.Mod.Coordinators
         private const float WalletSeedRetrySeconds = 20f;
         private const float WalletSeedRetryIntervalSeconds = 0.25f;
         private const float CatchUpMarkerTimeoutSeconds = 20f;
+        private const float InitialHandshakeTimeoutSeconds = WalletSeedRetrySeconds + CatchUpMarkerTimeoutSeconds;
 
         [Flags]
         private enum CatchUpChannels : byte
@@ -93,6 +94,9 @@ namespace SilksongCoop.Mod.Coordinators
             public bool LifecycleQueued;
             public bool InventoryQueued;
             public bool QuestReplayStarted;
+            public float HandshakeDeadline;
+            public bool HasHandshakeDeadline;
+            public WalletSeedPacket? PendingWalletSeed;
 
             public bool InventoryCatchUpComplete =>
                 (PeerSharingMask & SaveSharing.Inventory) == 0 ||
@@ -281,7 +285,7 @@ namespace SilksongCoop.Mod.Coordinators
             _inventorySync.ResetPeerState(peer);
             _inventoryCoordinator.RemovePeer(peer);
             _questStateSync?.RemovePeer(peer);
-            _enemySync?.RemoveWorldReplay(peer);
+            _enemySync?.ResetPeerState(peer);
             _sessionService.SessionState?.SetRemotePeerState(peer, PeerState.Authenticated);
         }
 
@@ -303,7 +307,11 @@ namespace SilksongCoop.Mod.Coordinators
                     var sharing = _sharingProvider();
                     bool resume = ReferenceEquals(_walletSave, pd) && !string.IsNullOrEmpty(room) &&
                                   _walletRoom == room && _walletSharing == sharing;
-                    if (!resume)
+                    if (resume)
+                    {
+                        _vitalsSyncManagerProvider()?.FlushOrRollbackStagedCurrency();
+                    }
+                    else
                     {
                         _walletSave = pd;
                         _walletRoom = room;
@@ -338,14 +346,24 @@ namespace SilksongCoop.Mod.Coordinators
                 {
                     state.LocalSaveInstance = _walletSaveInstance;
                     state.Stage = HandshakeStage.SaveReady;
+                    ExtendHandshakeDeadline(state, Time.unscaledTime, InitialHandshakeTimeoutSeconds);
                 }
                 if (!IsCurrentSave(state)) continue;
+
+                float lastWorldProgress = Math.Max(_enemySync?.GetWorldReplayProgressAt(peer) ?? 0f,
+                    _questStateSync?.GetQuestReplayProgressAt(peer) ?? 0f);
+                if (lastWorldProgress > 0f)
+                    ExtendHandshakeDeadline(state, lastWorldProgress, CatchUpMarkerTimeoutSeconds);
+
                 QueueConsent(transport, peer, state);
 
                 if (state.Stage == HandshakeStage.SaveReady)
                 {
                     if (!state.SentConsent.HasFlag(CatchUpChannels.Currency) || state.ExpectedSaveInstance == Guid.Empty)
+                    {
+                        if (!CheckHandshakeDeadline(peer, state)) return;
                         continue;
+                    }
 
                     state.Stage = HandshakeStage.SharingConfirmed;
                 }
@@ -354,15 +372,24 @@ namespace SilksongCoop.Mod.Coordinators
                     return;
                 if (state.Stage == HandshakeStage.Rejected) continue;
 
+                if (state.PendingWalletSeed.HasValue && !state.WalletSeedReceived &&
+                    TryApplyCompletedWalletSeed(transport, peer, state, state.PendingWalletSeed.Value))
+                {
+                    state.PendingWalletSeed = null;
+                }
+
                 if (!state.QuestReplayStarted && CanShareWith(peer, SaveSharing.QuestFlags))
                 {
                     _questStateSync?.ReplayAuthoredChanges(peer);
                     state.QuestReplayStarted = true;
+                    ExtendHandshakeDeadline(state, Time.unscaledTime, CatchUpMarkerTimeoutSeconds);
                 }
 
-                if (HasQueuedLifecycle(peer)) PumpBenchCheckpoint(transport, peer);
-                if (!PumpCatchUpMarker(transport, peer, state)) return;
+                if (HasQueuedLifecycle(peer)) PumpBenchCheckpoint(transport, peer, state);
+                PumpCatchUpMarker(transport, peer, state);
                 AdvanceReadiness(peer, state);
+                if (!CheckHandshakeDeadline(peer, state)) return;
+                if (state.Stage == HandshakeStage.Rejected) continue;
 
                 if (_pendingCheckpoints.TryGetValue(peer, out var bench) &&
                     TryApplyRemoteBenchCheckpoint(bench.SceneName, bench.RespawnMarker, bench.SpawnType, bench.FacingRight))
@@ -427,7 +454,8 @@ namespace SilksongCoop.Mod.Coordinators
                 session.IsHost)
                 _outgoingCheckpoints[peer] = _lastBenchCheckpoint.Value;
 
-            _catchUpMarkers[peer] = (Time.unscaledTime + WalletSeedRetrySeconds + CatchUpMarkerTimeoutSeconds, Time.unscaledTime, CatchUpChannels.None);
+            _catchUpMarkers[peer] = (Time.unscaledTime, CatchUpChannels.None);
+            ExtendHandshakeDeadline(state, Time.unscaledTime, WalletSeedRetrySeconds + CatchUpMarkerTimeoutSeconds);
             return true;
         }
 
@@ -437,10 +465,14 @@ namespace SilksongCoop.Mod.Coordinators
             {
                 if (!SendPeerReady(transport, peer, NetworkChannels.Currency)) return;
                 state.SentConsent |= CatchUpChannels.Currency;
+                ExtendHandshakeDeadline(state, Time.unscaledTime, CatchUpMarkerTimeoutSeconds);
             }
             if (IsSharing(SaveSharing.QuestFlags) && !state.SentConsent.HasFlag(CatchUpChannels.World) &&
                 SendPeerReady(transport, peer, NetworkChannels.World))
+            {
                 state.SentConsent |= CatchUpChannels.World;
+                ExtendHandshakeDeadline(state, Time.unscaledTime, CatchUpMarkerTimeoutSeconds);
+            }
         }
 
         private void AdvanceReadiness(NetworkPeerId peer, PeerCatchUp state)
@@ -454,43 +486,52 @@ namespace SilksongCoop.Mod.Coordinators
                 !state.InventoryCatchUpComplete || !state.QuestCatchUpComplete ||
                 (IsSharing(SaveSharing.Inventory) && _inventoryCoordinator.HasPendingInventoryApplications(peer)) ||
                 (IsSharing(SaveSharing.Currency) &&
-                    (!state.ReceivedCatchUpChannels.HasFlag(CatchUpChannels.Currency) || !state.WalletSeedComplete)))
+                    (!state.ReceivedCatchUpChannels.HasFlag(CatchUpChannels.Currency) ||
+                     !state.WalletSeedComplete ||
+                     _vitalsSyncManagerProvider()?.HasPendingWalletReconcile == true)))
                 return;
 
             state.Stage = HandshakeStage.CatchUpComplete;
             state.Stage = HandshakeStage.Ready;
+            state.HasHandshakeDeadline = false;
             session.SetRemotePeerState(peer, PeerState.Ready);
             // Vitals travel on a separate channel and can arrive before the first PeerReady.
             if (IsSharing(SaveSharing.Inventory)) _vitalsSync.BroadcastCurrentVitals();
         }
 
-        private bool PumpCatchUpMarker(INetworkTransport transport, NetworkPeerId peer, PeerCatchUp state)
+        private void PumpCatchUpMarker(INetworkTransport transport, NetworkPeerId peer, PeerCatchUp state)
         {
-            if (!_catchUpMarkers.TryGetValue(peer, out var pending)) return true;
+            if (!_catchUpMarkers.TryGetValue(peer, out var pending)) return;
 
             float now = Time.unscaledTime;
-            if (now < pending.NextAttempt) return true;
-            float lastWorldProgress = Math.Max(_enemySync?.GetWorldReplayProgressAt(peer) ?? 0f,
-                _questStateSync?.GetQuestReplayProgressAt(peer) ?? 0f);
-            pending.Deadline = Math.Max(pending.Deadline, lastWorldProgress + CatchUpMarkerTimeoutSeconds);
+            if (now < pending.NextAttempt) return;
+
             if (!state.LifecycleQueued)
             {
                 var position = HeroController.instance != null ? HeroController.instance.transform.position : Vector3.zero;
                 if (PacketSender.SendTo(transport, peer, _deathCoordinator.CreateLifecycleSnapshot(position.x, position.y),
                         DeliveryMethod.ReliableOrdered, NetworkChannels.Death, 64, _diagnosticsProvider()))
+                {
                     state.LifecycleQueued = true;
+                    ExtendHandshakeDeadline(state, now, CatchUpMarkerTimeoutSeconds);
+                }
             }
 
-            if (!state.InventoryQueued) state.InventoryQueued = _inventoryCoordinator.BroadcastInitialInventory(peer);
+            if (!state.InventoryQueued && _inventoryCoordinator.BroadcastInitialInventory(peer))
+            {
+                state.InventoryQueued = true;
+                ExtendHandshakeDeadline(state, now, CatchUpMarkerTimeoutSeconds);
+            }
 
-            if (HasQueuedLifecycle(peer)) PumpBenchCheckpoint(transport, peer);
+            if (HasQueuedLifecycle(peer)) PumpBenchCheckpoint(transport, peer, state);
             bool queued = state.LifecycleQueued && state.InventoryQueued &&
                           !_outgoingCheckpoints.ContainsKey(peer);
             if (queued && (_walletSeedOutstanding.ContainsKey(peer) ||
-                           (_awaitingWalletSeed && _sessionService.SessionState.RemotePeerId == peer))) return true;
+                           (_awaitingWalletSeed && _sessionService.SessionState.RemotePeerId == peer))) return;
 
             if (queued)
             {
+                var sentBefore = pending.Sent;
                 if ((pending.Sent & CatchUpChannels.Currency) == 0 &&
                     TrySendCatchUpMarker(transport, peer, state.ExpectedSaveInstance, NetworkChannels.Currency))
                     pending.Sent |= CatchUpChannels.Currency;
@@ -503,27 +544,52 @@ namespace SilksongCoop.Mod.Coordinators
                     _enemySync?.HasPendingWorldReplay(peer) != true &&
                     TrySendCatchUpMarker(transport, peer, state.ExpectedSaveInstance, NetworkChannels.World))
                     pending.Sent |= CatchUpChannels.World;
+
+                if (pending.Sent != sentBefore)
+                    ExtendHandshakeDeadline(state, now, CatchUpMarkerTimeoutSeconds);
+
                 if (pending.Sent == CatchUpChannels.All)
                 {
+                    // Outgoing markers are queued, but keep state.HandshakeDeadline armed until Ready.
                     _catchUpMarkers.Remove(peer);
-                    return true;
+                    return;
                 }
             }
 
-            if (now < pending.Deadline)
-            {
-                _catchUpMarkers[peer] = (pending.Deadline, now + WalletSeedRetryIntervalSeconds, pending.Sent);
-                return true;
-            }
+            _catchUpMarkers[peer] = (now + WalletSeedRetryIntervalSeconds, pending.Sent);
+        }
 
-            _catchUpMarkers.Remove(peer);
-            SilksongCoopPlugin.LogWarn("[HandshakeCoordinator] Catch-up marker could not be queued.");
+        private static void ExtendHandshakeDeadline(PeerCatchUp state, float progressAt,
+            float extensionSeconds = CatchUpMarkerTimeoutSeconds)
+        {
+            float candidate = progressAt + extensionSeconds;
+            if (!state.HasHandshakeDeadline || candidate > state.HandshakeDeadline)
+            {
+                state.HandshakeDeadline = candidate;
+                state.HasHandshakeDeadline = true;
+            }
+        }
+
+        private bool CheckHandshakeDeadline(NetworkPeerId peer, PeerCatchUp state)
+        {
+            if (state.Stage == HandshakeStage.Ready || state.Stage == HandshakeStage.Rejected ||
+                !state.HasHandshakeDeadline || Time.unscaledTime < state.HandshakeDeadline)
+                return true;
+
+            SilksongCoopPlugin.LogWarn($"[HandshakeCoordinator] Peer {peer.Value} handshake timed out in stage {state.Stage}.");
             return RejectPeer(peer, state, DisconnectReason.ConnectionFailed);
         }
 
         private bool RejectPeer(NetworkPeerId peer, PeerCatchUp state, DisconnectReason reason)
         {
             state.Stage = HandshakeStage.Rejected;
+            state.HasHandshakeDeadline = false;
+            state.PendingWalletSeed = null;
+            _catchUpMarkers.Remove(peer);
+            _walletSeedOutstanding.Remove(peer);
+            _pendingCheckpoints.Remove(peer);
+            _outgoingCheckpoints.Remove(peer);
+            _checkpointRetryAt.Remove(peer);
             _vitalsSyncManagerProvider()?.OnCurrencyPeerDisconnected(peer);
             _inventoryCoordinator.RemovePeer(peer);
             _sessionService.SessionState?.SetRemotePeerState(peer, PeerState.Authenticated);
@@ -574,9 +640,13 @@ namespace SilksongCoop.Mod.Coordinators
                 return;
             }
 
+            var channelConsent = channel == NetworkChannels.World ? CatchUpChannels.World : CatchUpChannels.Currency;
+            bool progressed = state.ExpectedSaveInstance == Guid.Empty || !state.ReceivedConsent.HasFlag(channelConsent);
             state.ExpectedSaveInstance = saveInstance;
             state.PeerSharingMask = sharing;
-            state.ReceivedConsent |= channel == NetworkChannels.World ? CatchUpChannels.World : CatchUpChannels.Currency;
+            state.ReceivedConsent |= channelConsent;
+            if (progressed)
+                ExtendHandshakeDeadline(state, Time.unscaledTime, CatchUpMarkerTimeoutSeconds);
             PumpPeerReadiness();
         }
 
@@ -600,6 +670,8 @@ namespace SilksongCoop.Mod.Coordinators
                 return;
             }
 
+            if (!state.ReceivedCatchUpChannels.HasFlag(marker))
+                ExtendHandshakeDeadline(state, Time.unscaledTime, CatchUpMarkerTimeoutSeconds);
             state.ReceivedCatchUpChannels |= marker;
             AdvanceReadiness(peer, state);
         }
@@ -621,21 +693,52 @@ namespace SilksongCoop.Mod.Coordinators
                 _awaitingWalletSeed = true;
                 _awaitingWalletSeedSince = Time.unscaledTime;
             }
-            if (!_walletSeedAssembler.TryAdd(seed, out var completedSeed)) return;
+            if (!_walletSeedAssembler.TryAdd(seed, out var completedSeed))
+            {
+                float now = Time.unscaledTime;
+                _awaitingWalletSeedSince = now;
+                ExtendHandshakeDeadline(state, now, CatchUpMarkerTimeoutSeconds);
+                return;
+            }
 
-            _vitalsSync.ApplyWalletSeed(completedSeed, transport.LocalPeerId,
-                _vitalsSyncManagerProvider()?.GetPendingCurrencyPackets(peer) ?? Array.Empty<CurrencySyncPacket>());
+            float completedAt = Time.unscaledTime;
+            _awaitingWalletSeedSince = completedAt;
+            ExtendHandshakeDeadline(state, completedAt, CatchUpMarkerTimeoutSeconds);
+
+            if (!TryApplyCompletedWalletSeed(transport, peer, state, completedSeed))
+            {
+                state.PendingWalletSeed = completedSeed;
+            }
+        }
+
+        private bool TryApplyCompletedWalletSeed(INetworkTransport transport, NetworkPeerId peer,
+            PeerCatchUp state, WalletSeedPacket completedSeed)
+        {
+            try
+            {
+                _vitalsSync.ApplyWalletSeed(completedSeed, transport.LocalPeerId,
+                    _vitalsSyncManagerProvider()?.GetPendingCurrencyPackets(peer) ?? Array.Empty<CurrencySyncPacket>());
+            }
+            catch (InvalidOperationException ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[HandshakeCoordinator] Wallet seed local write failed; keeping seed pending retry: {ex.Message}");
+                return false;
+            }
+
             state.WalletSeedReceived = true;
+            state.PendingWalletSeed = null;
             CompleteWalletBootstrap(peer, state);
             _awaitingWalletSeed = false;
             _vitalsSyncManagerProvider()?.EnableCurrencyPeer(peer);
             AdvanceReadiness(peer, state);
+            return true;
         }
 
         private void CompleteWalletBootstrap(NetworkPeerId peer, PeerCatchUp state)
         {
             state.WalletSeedComplete = true;
             _walletPeerBootstrapCompleted[peer] = true;
+            ExtendHandshakeDeadline(state, Time.unscaledTime, CatchUpMarkerTimeoutSeconds);
         }
 
         public void HandleBenchCheckpoint(NetworkPeerId peer, BenchCheckpointSyncPacket bench)
@@ -671,11 +774,12 @@ namespace SilksongCoop.Mod.Coordinators
             foreach (var peer in session.RemotePeerIds)
             {
                 _outgoingCheckpoints[peer] = checkpoint;
-                if (HasQueuedLifecycle(peer)) PumpBenchCheckpoint(transport, peer);
+                if (HasQueuedLifecycle(peer))
+                    PumpBenchCheckpoint(transport, peer, _peerCatchUps.TryGetValue(peer, out var state) ? state : null);
             }
         }
 
-        private void PumpBenchCheckpoint(INetworkTransport transport, NetworkPeerId peer)
+        private void PumpBenchCheckpoint(INetworkTransport transport, NetworkPeerId peer, PeerCatchUp? state = null)
         {
             if (!_outgoingCheckpoints.TryGetValue(peer, out var checkpoint)) return;
             float now = Time.unscaledTime;
@@ -686,6 +790,8 @@ namespace SilksongCoop.Mod.Coordinators
             {
                 _outgoingCheckpoints.Remove(peer);
                 _checkpointRetryAt.Remove(peer);
+                if (state != null)
+                    ExtendHandshakeDeadline(state, now, CatchUpMarkerTimeoutSeconds);
             }
             else
                 _checkpointRetryAt[peer] = now + WalletSeedRetryIntervalSeconds;

@@ -2,7 +2,7 @@
 
 ## Current beta
 
-The current prerelease is [v4.0.4-beta.2](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.4-beta.2), built from [`6f3779c656b665e339057be6f660659256670d4e`](https://github.com/Nirok85/silksong-coop-mod/commit/6f3779c656b665e339057be6f660659256670d4e) with [protocol v15](protocol-v15.md). The release notes report preflight against Steam build 22479045 on Linux. Live Steam P2P, LAN/VPN and the full in-game matrix remain pending for this tagged beta.
+The [v4.0.4-beta.2 release page](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.4-beta.2) tracks this [protocol v15](protocol-v15.md) candidate. The [source tag](https://github.com/Nirok85/silksong-coop-mod/tree/v4.0.4-beta.2) identifies the release source. The build evidence records its exact commit and installed Steam build. Publication requires a successful tag CI run and the completed two-client matrix.
 
 ## Running tests
 

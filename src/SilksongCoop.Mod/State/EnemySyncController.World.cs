@@ -50,6 +50,16 @@ namespace SilksongCoop.Mod.State
             _peerWorldProgressAt.Remove(peer);
         }
 
+        private uint GetPeerHitGeneration(NetworkPeerId peer) =>
+            _peerHitGenerations.TryGetValue(peer, out uint generation) ? generation : 1u;
+
+        internal void ResetPeerState(NetworkPeerId peer)
+        {
+            RemoveWorldReplay(peer);
+            _unloadedEnemyDamage.RemoveSender(peer.Value);
+            _peerHitGenerations[peer] = unchecked(GetPeerHitGeneration(peer) + 1u);
+        }
+
         /// <summary>
         /// Broadcasts a permanent world change (breakable wall / opened gate).
         /// </summary>

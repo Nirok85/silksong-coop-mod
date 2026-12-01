@@ -12,6 +12,7 @@ using SilksongCoop.Mod.Coordinators;
 using SilksongCoop.Mod.Networking;
 using SilksongCoop.Mod.Services;
 using SilksongCoop.Mod.Settings;
+using SilksongCoop.Mod.UI;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -66,12 +67,17 @@ internal static partial class Program
             ("Issue 3: local bench rest clears older deferred remote bench", LocalBenchClearsDeferredRemoteBench),
             ("Late join receives the latest guest bench after that guest leaves", GuestBenchIncludedForNewPeer),
             ("Issue 8: packet router forwards sender identity to DesyncDetector", RouterForwardsSenderToDesyncDetector),
+            ("Diagnostics preserves counters and distinguishes decoding from handler failures", DiagnosticsPreservesCompletedSession),
             ("Issue 9: KeypadEnter maps to numpadEnterKey in New Input System", KeypadEnterMapsToNumpadEnterKey),
             ("H2: failed local currency write withholds receipt and preserves retry", FailedLocalCurrencyWriteWithholdsReceipt),
             ("H2: initial join merges fragments without swapping local progress", InitialJoinDoesNotSwapFragments),
             ("H2: fragment overflow and parallel pickups converge across two instances", FragmentOverflowAndParallelPickupsConverge),
             ("H2: stale fragment snapshots do not regress or double-credit", StaleFragmentSnapshotIgnored),
-            ("H3: connection history stores non-secret targets, excludes SK- secrets, and clears PlayerPrefs", ConnectionHistoryExcludesSecretsAndClears)
+            ("H3: connection history stores non-secret targets, excludes SK- secrets, and clears PlayerPrefs", ConnectionHistoryExcludesSecretsAndClears),
+            ("NET-03: SaveReady handshake timeout isolates stalled peer cleanly", SaveReadyHandshakeTimesOut),
+            ("STATE-01: failed router currency write blocks later seq and drains bounded FIFO", RouterCurrencySequenceShiftAndTimeout),
+            ("STATE-02: staged currency rolls back on disconnect so reconnect replays cleanly", StagedCurrencyReconnectRollback),
+            ("STATE-05: quest sync journal stays monotonic against local regression", QuestJournalMonotonicRegressionCheck)
         };
 
         int passed = 0;
@@ -1006,6 +1012,45 @@ internal static partial class Program
 
         Require(detected.Count == 1 && detected[0].RemoteChecksum == "BAD00001",
             "The router must compare both same-scene guests and ignore the guest in another scene.");
+    }
+
+    private static void DiagnosticsPreservesCompletedSession()
+    {
+        using var fixture = new Fixture();
+        var session = fixture.Session.SessionState;
+        var diagnostics = new NetworkDiagnostics { SessionState = session };
+        diagnostics.OnSessionStarted();
+        using var router = new IncomingPacketRouter(fixture.Session, fixture.Coordinator,
+            new ReviveLifecycleCoordinator(), fixture.Inventory, fixture.Vitals, fixture.Death,
+            null, null, () => throw new FormatException("Test handler failure"), () => null,
+            () => diagnostics, () => fixture.Sender, () => true, () => true,
+            () => fixture.Transport, fixture.Session.Disconnect, () => null);
+
+        byte[] truncated = new byte[PacketHeader.HeaderSize];
+        var header = new PacketHeader(PacketType.VitalsSync, NetworkChannels.Vitals, 0, NetworkClock.NowMs);
+        var writer = new PacketWriter(truncated);
+        writer.WriteHeader(header);
+        router.ProcessPacket(A, truncated);
+        byte[] checksum = new byte[DesyncChecksumFrame.FrameSize];
+        DesyncChecksumFrame.Write(checksum, 1u, 42u);
+        router.ProcessPacket(A, checksum);
+
+        fixture.Transport.ConnectedPeers = new[] { A, B };
+        fixture.Transport.Accept = (peer, _) => peer == B;
+        bool accepted = PacketSender.SendPayload(fixture.Transport, null, truncated, truncated.Length,
+            DeliveryMethod.Unreliable, NetworkChannels.Vitals, diagnostics);
+        Require(!accepted && fixture.Transport.Attempts.Count == 2 && session.SentPackets == 1 &&
+            session.SentBytes == (ulong)truncated.Length, "Partial broadcast counted refused or missed accepted sends");
+
+        diagnostics.Update(2f);
+        diagnostics.OnSessionEnded();
+        diagnostics.OnSessionEnded();
+        var snapshot = diagnostics.ExportSnapshot();
+        Require(snapshot.Contains("scope=last_completed") && snapshot.Contains("rejected=1 decode_errors=1 handler_errors=1"),
+            "The completed snapshot lost counters or counted a handler exception as a decode failure.");
+        diagnostics.OnSessionStarted();
+        Require(diagnostics.RejectedPackets == 0 && diagnostics.ExportSnapshot().Contains("scope=active"),
+            "A new session inherited the previous diagnostic counters.");
     }
 
     private static void KeypadEnterMapsToNumpadEnterKey()

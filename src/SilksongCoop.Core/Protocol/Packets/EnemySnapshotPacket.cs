@@ -72,7 +72,7 @@ namespace SilksongCoop.Core.Protocol.Packets
             int count = reader.ReadByte();
             if (count > MaxEntries)
             {
-                throw new InvalidOperationException($"Enemy snapshot carries too many entries: {count}");
+                throw new PacketDecodeException($"Enemy snapshot carries too many entries: {count}");
             }
 
             packet.Count = count;

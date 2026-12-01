@@ -9,10 +9,10 @@ User-facing setup instructions and guides are located in the [English README](..
 | Channel | Version | Wire protocol | Package |
 | --- | --- | --- | --- |
 | Stable | v4.0.1 · `3df307fa0393` | [v12](protocol-v12.md) | [Stable downloads](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.1) |
-| Beta | v4.0.4-beta.2 · `6f3779c656b6` | [v15](protocol-v15.md) | [Beta downloads](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.4-beta.2) |
+| Beta | v4.0.4-beta.2 · release candidate | [v15](protocol-v15.md) | [Release page](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.4-beta.2) |
 | Development | **4.0.4** | [v15](protocol-v15.md) | Built from the current source tree |
 
-Live validation for v4.0.4-beta.2 is incomplete. See the [tagged beta evidence](testing.md#current-beta) and [release checklist](release-checklist.md).
+See the [beta verification status](testing.md#current-beta) and [release checklist](release-checklist.md).
 
 ---
 

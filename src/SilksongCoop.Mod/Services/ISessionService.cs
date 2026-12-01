@@ -27,7 +27,8 @@ namespace SilksongCoop.Mod.Services
         event Action<SessionAttempt>? AttemptChanged;
         bool TryParseUdpTarget(string? input, out UdpJoinTarget? target, out string? error);
         bool TryParseSteamTarget(string? input, out ulong lobbyId);
-        SessionAttempt HostUdp(int port, IPAddress? advertisedAddress = null, bool requireRoomCode = false);
+        SessionAttempt HostUdp(int port, IPAddress? advertisedAddress = null, bool requireRoomCode = false,
+            IPAddress? bindAddress = null);
         SessionAttempt HostSteam();
         SessionAttempt JoinUdp(string input);
         SessionAttempt JoinSteam(string input);

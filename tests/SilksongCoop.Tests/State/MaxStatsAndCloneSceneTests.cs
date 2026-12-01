@@ -142,5 +142,23 @@ namespace SilksongCoop.Tests
             Assert.False(scene.AcceptDeparture(0));
             Assert.True(scene.HasTransform);
         }
+
+        [Fact]
+        public void CloneScene_AcceptTransformReportsGenerationChangeAccurately()
+        {
+            var scene = new SilksongCoop.Core.State.RemoteSceneSequence();
+            Assert.True(scene.AcceptTransform(1, 10, out bool genChanged1));
+            Assert.True(genChanged1);
+
+            Assert.True(scene.AcceptTransform(1, 11, out bool genChanged2));
+            Assert.False(genChanged2);
+
+            Assert.True(scene.AcceptDeparture(2));
+            Assert.False(scene.AcceptTransform(1, 12, out bool staleChanged));
+            Assert.False(staleChanged);
+
+            Assert.True(scene.AcceptTransform(2, 1, out bool genChanged3));
+            Assert.True(genChanged3);
+        }
     }
 }

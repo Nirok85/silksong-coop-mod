@@ -7,6 +7,7 @@ using SilksongCoop.Core.Networking;
 using SilksongCoop.Core.Protocol;
 using SilksongCoop.Core.Protocol.Packets;
 using SilksongCoop.Core.State;
+using SilksongCoop.Mod.Services;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -161,6 +162,7 @@ namespace SilksongCoop.Mod.State
         private readonly WorldReplay _worldReplay = new();
         private readonly Dictionary<NetworkPeerId, WorldReplay> _peerWorldReplays = new();
         private readonly Dictionary<NetworkPeerId, float> _peerWorldProgressAt = new();
+        private readonly Dictionary<NetworkPeerId, uint> _peerHitGenerations = new();
         private bool _worldReplayPending;
 
         private string _sceneName = string.Empty;
@@ -248,6 +250,7 @@ namespace SilksongCoop.Mod.State
             _pendingDeadEnemies.Clear();
             _pendingDeadOrder.Clear();
             _unloadedEnemyDamage.Reset();
+            _peerHitGenerations.Clear();
             _pendingDeadRetryAt = 0f;
             // A new session may come from a different host whose revisions restart from a
             // lower value, so applied revisions must not carry over.
@@ -309,6 +312,7 @@ namespace SilksongCoop.Mod.State
             _pendingDeadEnemies.Clear();
             _pendingDeadOrder.Clear();
             _unloadedEnemyDamage.Reset();
+            _peerHitGenerations.Clear();
             _worldReplay.Clear();
             _peerWorldReplays.Clear();
             _peerWorldProgressAt.Clear();
@@ -492,9 +496,10 @@ namespace SilksongCoop.Mod.State
                 packet.PositionX,
                 packet.PositionY,
                 allowProximity: !dead && sameScene);
+            uint hitGeneration = GetPeerHitGeneration(sender);
             if (target == null)
             {
-                if (!_unloadedEnemyDamage.TryRecord(packet.EnemyKey, sender.Value,
+                if (!_unloadedEnemyDamage.TryRecord(packet.EnemyKey, sender.Value, hitGeneration,
                         packet.Header.TickSequence, packet.Hp, packet.Damage,
                         NetworkClock.NowMs, out int totalClaimDamage))
                     return;
@@ -536,7 +541,7 @@ namespace SilksongCoop.Mod.State
                 return;
             }
 
-            if (!_unloadedEnemyDamage.TryObserve(sender.Value, packet.Header.TickSequence))
+            if (!_unloadedEnemyDamage.TryObserve(sender.Value, hitGeneration, packet.Header.TickSequence))
                 return;
             _unloadedEnemyDamage.Forget(packet.EnemyKey);
             if (_pendingDeadEnemies.TryGetValue(packet.EnemyKey, out var priorClaim) && priorClaim.FromRemoteClaim)
@@ -1047,15 +1052,13 @@ namespace SilksongCoop.Mod.State
             // for snapshots so the batch is retried instead of being marked as sent.
             if (requireReliableCapacity && transport.ReliableBacklogCount >= NetworkLimits.SnapshotBacklogThreshold) return false;
 
-            if (target.HasValue)
-                return transport.Send(target.Value, buffer, 0, length, DeliveryMethod.ReliableOrdered, WorldChannel);
-
-            // Since protocol v11 SendToAll reports acceptance: false means at least one peer
+            // A broadcast reports acceptance: false means at least one peer
             // refused (or nobody is connected). Propagate the real result so the caller keeps
             // the batch and retries, instead of suppressing those enemies until the periodic
             // reconcile. Retrying after a partial multi-peer refusal only duplicates entries
             // to the peers that already accepted, which is idempotent for snapshots.
-            return transport.SendToAll(buffer, 0, length, DeliveryMethod.ReliableOrdered, WorldChannel);
+            return PacketSender.SendPayload(transport, target, buffer, length, DeliveryMethod.ReliableOrdered,
+                WorldChannel, _plugin?.MenuUI?.Diagnostics);
         }
 
         /// <summary>

@@ -1082,9 +1082,15 @@ namespace SilksongCoop.Mod.Networking
                                 Logger?.LogWarning(
                                     $"[Steam] Peer protocol or game version mismatch; disconnecting {remoteId.m_SteamID}");
 
-                                bool isPrimary = _remoteSteamId == remoteId ||
-                                                 (_remoteSteamId == CSteamID.Nil && IsHost);
-                                if (isPrimary)
+                                if (!IsHost && !_peerConnectNotified && _remoteSteamId == remoteId)
+                                {
+                                    // Disconnect suppresses the event for a peer that was never announced.
+                                    Disconnect();
+                                    OnPeerDisconnected?.Invoke(new NetworkPeerId(remoteId.m_SteamID), DisconnectReason.VersionMismatch);
+                                    continue;
+                                }
+
+                                if (_remoteSteamId == remoteId)
                                 {
                                     _protocolRejectedPeer = remoteId;
                                 }

@@ -482,7 +482,11 @@ internal static partial class Program
     private static IncomingPacketRouter MakeSharingRouter(Fixture fixture, EnemySyncController? enemy = null) =>
         new(fixture.Session, fixture.Coordinator, new ReviveLifecycleCoordinator(), fixture.Inventory, fixture.Vitals,
             fixture.Death, fixture.Quests, enemy, () => null, () => null, () => null, () => fixture.Sender,
-            () => true, () => true, () => fixture.Transport, fixture.Session.Disconnect, () => null);
+            () => true, () => true, () => fixture.Transport, reason =>
+            {
+                fixture.Disconnects.Add(reason);
+                fixture.Session.Disconnect(reason);
+            }, () => null);
 
     private static void ConnectionHistoryExcludesSecretsAndClears()
     {
@@ -524,5 +528,127 @@ internal static partial class Program
         var writer = new PacketWriter(new byte[8192]);
         packet.Serialize(ref writer);
         router.ProcessPacket(A, writer.WrittenSpan);
+    }
+
+    private static void SaveReadyHandshakeTimesOut()
+    {
+        using var fixture = new Fixture(host: false, sharing: SaveSharing.Currency);
+        var save = PlayerData.instance;
+        try
+        {
+            PlayerData.instance = null;
+            fixture.Step(25f);
+            Require(fixture.Disconnects.Count == 0 &&
+                fixture.Coordinator.GetLocalStage(A) == PeerHandshakeCoordinator.LocalSyncStage.WaitingForSave,
+                "Peer waiting on local save before SaveReady must not hit post-save timeout prematurely.");
+
+            PlayerData.instance = save;
+            fixture.Step(26f); // Transitions WaitingForSave -> SaveReady, arming 40s deadline.
+            fixture.Step(65f);
+            Require(fixture.Disconnects.Count == 0 &&
+                fixture.Coordinator.GetLocalStage(A) == PeerHandshakeCoordinator.LocalSyncStage.WaitingForPeer,
+                "Peer must stay connected while SaveReady handshake deadline has not elapsed.");
+
+            fixture.Step(67f);
+            Require(fixture.Disconnects.Contains(DisconnectReason.ConnectionFailed) &&
+                !fixture.Coordinator.IsPeerReady(A),
+                "Stalled peer in SaveReady must time out cleanly rather than hanging indefinitely.");
+        }
+        finally
+        {
+            PlayerData.instance = save;
+        }
+    }
+
+    private static void RouterCurrencySequenceShiftAndTimeout()
+    {
+        using var fixture = new Fixture(host: false, sharing: SaveSharing.Currency);
+        bool allowWrite = false;
+        fixture.Vitals.LocalCurrencyWriter = (_, _) => allowWrite ? CurrencyWriteStatus.Applied : CurrencyWriteStatus.Failed;
+        fixture.Ready(A);
+        using var router = MakeSharingRouter(fixture);
+
+        UnityEngine.Time.unscaledTime = 1f;
+        router.ProcessPacket(A, CurrencyDelta(1, 25));
+        router.ProcessPacket(A, CurrencyDelta(2, 15));
+        Require(fixture.Vitals.SharedRosaries == 40 &&
+            fixture.Transport.Attempts.All(a => a.Type != PacketType.CurrencyReceipt),
+            "Failed delta seq 1 and queued seq 2 must neither apply nor advance wallet.");
+
+        allowWrite = true;
+        UnityEngine.Time.unscaledTime = 2f;
+        router.DrainDeferredPackets();
+        Require(fixture.Vitals.SharedRosaries == 80 &&
+            fixture.Transport.Attempts.Count(a => a.Type == PacketType.CurrencyReceipt && a.Accepted) == 2,
+            "Bounded router retry must apply queued deltas in strict FIFO order.");
+
+        // Unrecoverable write failure must isolate the peer after the 30s retry deadline.
+        allowWrite = false;
+        router.ProcessPacket(A, CurrencyDelta(3, 10));
+        UnityEngine.Time.unscaledTime = 33f;
+        router.DrainDeferredPackets();
+        Require(fixture.Disconnects.Contains(DisconnectReason.ConnectionFailed),
+            "Persistently failing currency write must time out cleanly instead of spinning forever.");
+    }
+
+    private static void StagedCurrencyReconnectRollback()
+    {
+        using var fixture = new Fixture(host: false, sharing: SaveSharing.Currency);
+        CurrencyWriteStatus mode = CurrencyWriteStatus.Deferred;
+        fixture.Vitals.LocalCurrencyWriter = (_, _) => mode;
+        Guid save = fixture.Ready(A);
+        using var router = MakeSharingRouter(fixture);
+
+        router.ProcessPacket(A, CurrencyDelta(1, 30));
+        Require(fixture.Vitals.HasStagedCurrency &&
+            fixture.Vitals.SharedRosaries == 70 &&
+            fixture.Vitals.GetCommittedWalletBalances().Rosaries == 40,
+            "Deferred write must stage wallet preview without advancing committed save balance.");
+
+        // Same-save reconnect triggers staged rollback before catch-up restarts.
+        fixture.Vitals.RollbackStagedCurrency();
+        fixture.Coordinator.ResetPeerState(A);
+        Require(!fixture.Vitals.HasStagedCurrency && fixture.Vitals.SharedRosaries == 40,
+            "Staged rollback on disconnect/reconnect must revert uncommitted delta.");
+
+        mode = CurrencyWriteStatus.Applied;
+        fixture.Coordinator.HandlePeerReady(A, save, SaveSharing.Currency);
+        router.ProcessPacket(A, CurrencyDelta(1, 30));
+        Require(fixture.Vitals.GetCommittedWalletBalances().Rosaries == 70 &&
+            fixture.Transport.Attempts.Any(a => a.Type == PacketType.CurrencyReceipt && a.Accepted),
+            "Replayed transaction after rollback must apply and issue receipt once save commits.");
+    }
+
+    private static void QuestJournalMonotonicRegressionCheck()
+    {
+        using var fixture = new Fixture(host: true, syncQuests: true, sharing: SaveSharing.QuestFlags);
+        fixture.Ready(A);
+        PlayerData.instance!.QuestSampleComplete = true;
+        PlayerData.instance.QuestSampleStage = 5;
+        fixture.Quests!.Poll();
+
+        // Simulate local regression (e.g. partial save/stale value) and confirm replay never drops.
+        PlayerData.instance.QuestSampleComplete = false;
+        PlayerData.instance.QuestSampleStage = 2;
+        fixture.Quests.Poll();
+
+        int beforeAttempts = fixture.Transport.Attempts.Count;
+        fixture.Quests.ReplayAuthoredChanges(B);
+        var questPackets = fixture.Transport.Attempts
+            .Skip(beforeAttempts)
+            .Where(a => a.Type == PacketType.QuestState)
+            .Select(a =>
+            {
+                var reader = new PacketReader(a.Data);
+                return QuestStatePacket.Deserialize(ref reader);
+            })
+            .SelectMany(p => p.Entries ?? Array.Empty<QuestFlagEntry>())
+            .ToArray();
+
+        Require(questPackets.Any(e => e.Key == nameof(PlayerData.QuestSampleComplete) && e.BoolValue),
+            "Monotonic quest journal must preserve completed bool flag.");
+        Require(questPackets.Any(e => e.Key == nameof(PlayerData.QuestSampleStage) && e.IntValue >= 5) &&
+            !questPackets.Any(e => e.Key == nameof(PlayerData.QuestSampleStage) && e.IntValue < 5),
+            "Monotonic quest journal must never replay a regressed int stage.");
     }
 }

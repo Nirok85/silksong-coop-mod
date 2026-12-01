@@ -40,9 +40,13 @@ namespace SilksongCoop.Mod.Coordinators
 
         private readonly Dictionary<NetworkPeerId, RemoteSceneSequence> _remoteScenes = new();
         private readonly Queue<(NetworkPeerId Peer, byte[] Data)> _deferredGamePackets = new();
+        private readonly Dictionary<(NetworkPeerId Peer, Core.Protocol.Packets.CurrencyType Currency), Queue<(CurrencySyncPacket Packet, float Deadline)>> _pendingCurrencyWrites = new();
+        private readonly HashSet<(NetworkPeerId Peer, Guid TransactionId)> _pendingCurrencyWriteIds = new();
+        private int _pendingCurrencyWriteCount;
         private const int MaxDeferredBytes = 4 * 1024 * 1024;
         private const int MaxDeferredPackets = 4096;
         private const int MaxPacketsPerFrame = 32;
+        private const float CurrencyWriteRetryTimeoutSeconds = 30f;
         private int _deferredBytes;
 
         public int DeferredGamePacketsCount => _deferredGamePackets.Count;
@@ -89,6 +93,9 @@ namespace SilksongCoop.Mod.Coordinators
         {
             _remoteScenes.Clear();
             _deferredGamePackets.Clear();
+            _pendingCurrencyWrites.Clear();
+            _pendingCurrencyWriteIds.Clear();
+            _pendingCurrencyWriteCount = 0;
             _deferredBytes = 0;
         }
 
@@ -102,6 +109,7 @@ namespace SilksongCoop.Mod.Coordinators
                 if (pending.Peer != peer) _deferredGamePackets.Enqueue(pending);
                 else _deferredBytes -= pending.Data.Length;
             }
+            ClearPendingCurrencyWrites(peer);
         }
 
         public void Dispose()
@@ -147,16 +155,24 @@ namespace SilksongCoop.Mod.Coordinators
 
         public void DrainDeferredPackets()
         {
-            if (_deferredGamePackets.Count == 0 || !_isSaveReadyProvider()) return;
+            if (!_isSaveReadyProvider()) return;
 
-            long started = System.Diagnostics.Stopwatch.GetTimestamp();
-            for (int n = 0; n < MaxPacketsPerFrame && _deferredGamePackets.Count > 0 && _isSaveReadyProvider(); n++)
+            if (_deferredGamePackets.Count > 0)
             {
-                var pending = _deferredGamePackets.Dequeue();
-                _deferredBytes -= pending.Data.Length;
-                ProcessPacket(pending.Peer, pending.Data);
-                if (System.Diagnostics.Stopwatch.GetTimestamp() - started >= System.Diagnostics.Stopwatch.Frequency / 500)
-                    break;
+                long started = System.Diagnostics.Stopwatch.GetTimestamp();
+                for (int n = 0; n < MaxPacketsPerFrame && _deferredGamePackets.Count > 0 && _isSaveReadyProvider(); n++)
+                {
+                    var pending = _deferredGamePackets.Dequeue();
+                    _deferredBytes -= pending.Data.Length;
+                    ProcessPacket(pending.Peer, pending.Data);
+                    if (System.Diagnostics.Stopwatch.GetTimestamp() - started >= System.Diagnostics.Stopwatch.Frequency / 500)
+                        break;
+                }
+            }
+
+            if (_pendingCurrencyWrites.Count > 0)
+            {
+                PumpPendingCurrencyWrites();
             }
         }
 
@@ -177,15 +193,9 @@ namespace SilksongCoop.Mod.Coordinators
                     return;
                 }
 
-                if (span.Length < PacketHeader.HeaderSize)
-                {
-                    _diagnosticsProvider()?.RecordRejected();
-                    return;
-                }
-
                 if (!PacketHeader.TryReadFrom(span, out var header))
                 {
-                    _diagnosticsProvider()?.RecordRejected();
+                    _diagnosticsProvider()?.RecordDecodeError();
                     return;
                 }
 
@@ -201,7 +211,7 @@ namespace SilksongCoop.Mod.Coordinators
                     case PacketType.PeerReady:
                         if (!PeerReadyPacket.TryRead(span, out var ready))
                         {
-                            _diagnosticsProvider()?.RecordRejected();
+                            _diagnosticsProvider()?.RecordDecodeError();
                             return;
                         }
                         _handshakeCoordinator.HandlePeerReady(peer, ready.SaveInstance, ready.Sharing, header.ChannelId);
@@ -218,7 +228,7 @@ namespace SilksongCoop.Mod.Coordinators
                         var trans = TransformSyncPacket.Deserialize(ref reader);
                         if (reader.Remaining != 0 || !PacketValidator.ValidateTransformSync(trans)) { _diagnosticsProvider()?.RecordRejected(); return; }
                         _remoteScenes.TryGetValue(peer, out var remoteScene);
-                        if (!remoteScene.AcceptTransform(trans.SceneGeneration, header.TickSequence)) break;
+                        if (!remoteScene.AcceptTransform(trans.SceneGeneration, header.TickSequence, out bool sceneGenerationChanged)) break;
                         _remoteScenes[peer] = remoteScene;
                         int localSceneHash = GameManager.instance != null ? GameManager.instance.sceneNameHash : 0;
                         bool isSameScene = _canSendSceneTransformProvider() && trans.SceneNameHash != 0 && trans.SceneNameHash == localSceneHash;
@@ -232,7 +242,8 @@ namespace SilksongCoop.Mod.Coordinators
                             trans.NormalizedTime,
                             header.Timestamp,
                             isSameScene,
-                            header.TickSequence);
+                            header.TickSequence,
+                            sceneGenerationChanged);
                         break;
 
                     case PacketType.BenchCheckpointSync:
@@ -265,38 +276,14 @@ namespace SilksongCoop.Mod.Coordinators
                         if (!_handshakeCoordinator.CanReceiveSharing(peer, SaveSharing.Currency)) break;
                         var currency = CurrencySyncPacket.Deserialize(ref reader);
                         if (reader.Remaining != 0 || !PacketValidator.ValidateCurrencySync(currency)) { _diagnosticsProvider()?.RecordRejected(); return; }
-                        var currencyResult = _vitalsSync.TryHandleCurrencyPacket(peer, currency);
-                        if (currencyResult == CurrencyApplyResult.Rejected)
-                        {
-                            _diagnosticsProvider()?.RecordRejected();
-                            return;
-                        }
-                        if (currencyResult == CurrencyApplyResult.Failed)
-                        {
-                            SilksongCoopPlugin.LogWarn("[IncomingPacketRouter] Currency update could not be applied locally; withholding receipt.");
-                            return;
-                        }
-                        if (currencyResult == CurrencyApplyResult.Deferred)
-                        {
-                            _vitalsSyncManagerProvider()?.DeferCurrencyReceipt(peer, currency.TransactionId,
-                                (failedPeer, txId) => _inventoryCoordinator.EnqueueCurrencyReceipt(failedPeer, txId));
-                            break;
-                        }
-                        var transport = _activeTransportProvider();
-                        if (transport == null || !PacketSender.SendTo(transport, peer, new CurrencyReceiptPacket
-                        {
-                            Header = new PacketHeader(PacketType.CurrencyReceipt, NetworkChannels.Currency, 0, NetworkClock.NowMs),
-                            TransactionId = currency.TransactionId
-                        }, DeliveryMethod.ReliableOrdered, NetworkChannels.Currency, PacketHeader.HeaderSize + 16, _diagnosticsProvider()))
-                        {
-                            SilksongCoopPlugin.LogWarn("[IncomingPacketRouter] Currency receipt could not be sent; queued for bounded retry.");
-                            _inventoryCoordinator.EnqueueCurrencyReceipt(peer, currency.TransactionId);
-                        }
+                        HandleCurrencySyncPacket(peer, currency);
                         break;
 
                     case PacketType.WalletSeed:
                         if (!_handshakeCoordinator.CanReceiveSharing(peer, SaveSharing.Currency)) break;
-                        var walletSeed = WalletSeedPacket.Deserialize(ref reader);
+                        WalletSeedPacket walletSeed;
+                        try { walletSeed = WalletSeedPacket.Deserialize(ref reader); }
+                        catch (FormatException) { _diagnosticsProvider()?.RecordDecodeError(); return; }
                         if (reader.Remaining != 0) { _diagnosticsProvider()?.RecordRejected(); return; }
                         _handshakeCoordinator.HandleWalletSeed(peer, walletSeed);
                         break;
@@ -392,7 +379,7 @@ namespace SilksongCoop.Mod.Coordinators
                         if (!_handshakeCoordinator.CanReceiveSharing(peer, SaveSharing.QuestFlags)) break;
                         QuestStatePacket questState;
                         try { questState = QuestStatePacket.Deserialize(ref reader); }
-                        catch (FormatException) { _diagnosticsProvider()?.RecordRejected(); return; }
+                        catch (FormatException) { _diagnosticsProvider()?.RecordDecodeError(); return; }
                         if (reader.Remaining != 0 || !PacketValidator.ValidateQuestState(questState)) { _diagnosticsProvider()?.RecordRejected(); return; }
                         _questStateSync?.ApplyRemote(questState);
                         break;
@@ -405,9 +392,14 @@ namespace SilksongCoop.Mod.Coordinators
                         break;
                 }
             }
+            catch (PacketDecodeException)
+            {
+                _diagnosticsProvider()?.RecordDecodeError();
+            }
             catch (Exception ex)
             {
-                SilksongCoopPlugin.LogWarn($"[IncomingPacketRouter] Error processing packet from peer {peer.Value}: {ex.Message}");
+                _diagnosticsProvider()?.RecordHandlerError();
+                SilksongCoopPlugin.LogWarn($"[IncomingPacketRouter] Packet handler failed for peer {peer.Value}: {ex.Message}");
             }
         }
 
@@ -436,8 +428,179 @@ namespace SilksongCoop.Mod.Coordinators
             }
             catch (Exception ex)
             {
+                _diagnosticsProvider()?.RecordHandlerError();
                 SilksongCoopPlugin.LogWarn($"[IncomingPacketRouter] Failed to update remote clone visibility: {ex.Message}");
             }
+        }
+
+        private void HandleCurrencySyncPacket(NetworkPeerId peer, CurrencySyncPacket currency)
+        {
+            var streamKey = (peer, currency.Currency);
+            if (_pendingCurrencyWrites.TryGetValue(streamKey, out var queue) && queue.Count > 0)
+            {
+                var head = queue.Peek();
+                if (head.Packet.TransactionId == currency.TransactionId)
+                {
+                    var headResult = ApplyCurrencySyncResult(peer, currency);
+                    if (headResult != CurrencyApplyResult.Failed)
+                    {
+                        queue.Dequeue();
+                        _pendingCurrencyWriteIds.Remove((peer, currency.TransactionId));
+                        _pendingCurrencyWriteCount = Math.Max(0, _pendingCurrencyWriteCount - 1);
+                        if (queue.Count == 0)
+                            _pendingCurrencyWrites.Remove(streamKey);
+                    }
+                    return;
+                }
+
+                EnqueuePendingCurrencyWrite(streamKey, peer, currency);
+                return;
+            }
+
+            var result = ApplyCurrencySyncResult(peer, currency);
+            if (result == CurrencyApplyResult.Failed)
+            {
+                EnqueuePendingCurrencyWrite(streamKey, peer, currency);
+            }
+        }
+
+        private CurrencyApplyResult ApplyCurrencySyncResult(NetworkPeerId peer, CurrencySyncPacket currency)
+        {
+            var currencyResult = _vitalsSync.TryHandleCurrencyPacket(peer, currency);
+            if (currencyResult == CurrencyApplyResult.Rejected)
+            {
+                _diagnosticsProvider()?.RecordRejected();
+                return currencyResult;
+            }
+            if (currencyResult == CurrencyApplyResult.Failed)
+            {
+                SilksongCoopPlugin.LogWarn("[IncomingPacketRouter] Currency update could not be applied locally; withholding receipt.");
+                return currencyResult;
+            }
+            if (currencyResult == CurrencyApplyResult.Deferred)
+            {
+                _vitalsSyncManagerProvider()?.DeferCurrencyReceipt(peer, currency.TransactionId,
+                    (failedPeer, txId) => _inventoryCoordinator.EnqueueCurrencyReceipt(failedPeer, txId));
+                return currencyResult;
+            }
+            SendOrEnqueueCurrencyReceipt(peer, currency.TransactionId);
+            return currencyResult;
+        }
+
+        private void SendOrEnqueueCurrencyReceipt(NetworkPeerId peer, Guid transactionId)
+        {
+            var transport = _activeTransportProvider();
+            if (transport == null || !PacketSender.SendTo(transport, peer, new CurrencyReceiptPacket
+            {
+                Header = new PacketHeader(PacketType.CurrencyReceipt, NetworkChannels.Currency, 0, NetworkClock.NowMs),
+                TransactionId = transactionId
+            }, DeliveryMethod.ReliableOrdered, NetworkChannels.Currency, PacketHeader.HeaderSize + 16, _diagnosticsProvider()))
+            {
+                SilksongCoopPlugin.LogWarn("[IncomingPacketRouter] Currency receipt could not be sent; queued for bounded retry.");
+                _inventoryCoordinator.EnqueueCurrencyReceipt(peer, transactionId);
+            }
+        }
+
+        private void EnqueuePendingCurrencyWrite(
+            (NetworkPeerId Peer, Core.Protocol.Packets.CurrencyType Currency) streamKey,
+            NetworkPeerId peer,
+            CurrencySyncPacket currency)
+        {
+            if (_pendingCurrencyWriteIds.Contains((peer, currency.TransactionId)))
+                return;
+
+            if (_pendingCurrencyWriteCount >= MaxDeferredPackets)
+            {
+                SilksongCoopPlugin.LogWarn("[IncomingPacketRouter] Pending currency write queue exhausted; disconnecting peer.");
+                ClearPendingCurrencyWrites(peer);
+                FailPeerOrDisconnect(peer);
+                return;
+            }
+
+            if (!_pendingCurrencyWrites.TryGetValue(streamKey, out var queue))
+            {
+                queue = new Queue<(CurrencySyncPacket, float)>();
+                _pendingCurrencyWrites[streamKey] = queue;
+            }
+
+            _pendingCurrencyWriteIds.Add((peer, currency.TransactionId));
+            _pendingCurrencyWriteCount++;
+            queue.Enqueue((currency, Time.unscaledTime + CurrencyWriteRetryTimeoutSeconds));
+        }
+
+        private void PumpPendingCurrencyWrites()
+        {
+            if (_pendingCurrencyWrites.Count == 0) return;
+
+            var keys = new List<(NetworkPeerId Peer, Core.Protocol.Packets.CurrencyType Currency)>(_pendingCurrencyWrites.Keys);
+            int budget = MaxPacketsPerFrame;
+            float now = Time.unscaledTime;
+
+            for (int i = 0; i < keys.Count && budget > 0; i++)
+            {
+                var key = keys[i];
+                if (!_pendingCurrencyWrites.TryGetValue(key, out var queue)) continue;
+
+                if (!IsKnownPeer(key.Peer))
+                {
+                    ClearPendingCurrencyWrites(key.Peer);
+                    continue;
+                }
+
+                if (!_handshakeCoordinator.CanReceiveSharing(key.Peer, SaveSharing.Currency))
+                    continue;
+
+                while (queue.Count > 0 && budget > 0)
+                {
+                    var (packet, deadline) = queue.Peek();
+                    var result = ApplyCurrencySyncResult(key.Peer, packet);
+                    if (result == CurrencyApplyResult.Failed)
+                    {
+                        if (now >= deadline)
+                        {
+                            SilksongCoopPlugin.LogWarn($"[IncomingPacketRouter] Currency write retry timed out for peer {key.Peer.Value}; disconnecting.");
+                            ClearPendingCurrencyWrites(key.Peer);
+                            FailPeerOrDisconnect(key.Peer);
+                            return;
+                        }
+                        break;
+                    }
+
+                    queue.Dequeue();
+                    _pendingCurrencyWriteIds.Remove((key.Peer, packet.TransactionId));
+                    _pendingCurrencyWriteCount = Math.Max(0, _pendingCurrencyWriteCount - 1);
+                    budget--;
+                }
+
+                if (queue.Count == 0)
+                    _pendingCurrencyWrites.Remove(key);
+            }
+        }
+
+        private void ClearPendingCurrencyWrites(NetworkPeerId peer)
+        {
+            var toRemove = new List<(NetworkPeerId Peer, Core.Protocol.Packets.CurrencyType Currency)>();
+            foreach (var pair in _pendingCurrencyWrites)
+            {
+                if (pair.Key.Peer != peer) continue;
+                while (pair.Value.Count > 0)
+                {
+                    var entry = pair.Value.Dequeue();
+                    _pendingCurrencyWriteIds.Remove((peer, entry.Packet.TransactionId));
+                    _pendingCurrencyWriteCount = Math.Max(0, _pendingCurrencyWriteCount - 1);
+                }
+                toRemove.Add(pair.Key);
+            }
+            for (int i = 0; i < toRemove.Count; i++)
+                _pendingCurrencyWrites.Remove(toRemove[i]);
+        }
+
+        private void FailPeerOrDisconnect(NetworkPeerId peer)
+        {
+            if (_activeTransportProvider() is Networking.SteamP2PTransport steam)
+                steam.FailReliablePeer(peer);
+            else
+                _disconnectCallback(DisconnectReason.ConnectionFailed);
         }
 
         private bool IsWorldAuthority(NetworkPeerId peer, ulong origin)

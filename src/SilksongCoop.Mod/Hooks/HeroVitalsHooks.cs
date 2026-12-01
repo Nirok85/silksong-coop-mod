@@ -180,7 +180,9 @@ namespace SilksongCoop.Mod.Hooks
             try
             {
                 bool isAir = __instance != null && !__instance.cState.onGround;
-                SilksongCoopPlugin.Instance?.BroadcastActionTrigger(isAir ? ActionType.AirDash : ActionType.HarpoonDash);
+                var plugin = SilksongCoopPlugin.Instance;
+                plugin?.BroadcastActionTrigger(isAir ? ActionType.AirDash : ActionType.HarpoonDash);
+                plugin?.TriggerLocalDashTrail(isAir);
             }
             catch (Exception ex)
             {

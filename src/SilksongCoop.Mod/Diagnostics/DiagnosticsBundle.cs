@@ -89,6 +89,7 @@ namespace SilksongCoop.Mod.Diagnostics
             text.AppendLine($"steam_lobby: {(session.SteamLobbyId.HasValue ? "present" : "none")}");
             text.AppendLine($"remote_peer: {(session.RemotePeerId.HasValue ? "present" : "none")}");
             text.AppendLine($"rtt_ms: {session.RoundTripTimeMs}");
+            text.AppendLine("sent_metric: application payload accepted per recipient since mod startup, excluding transport overhead and retransmissions");
             text.AppendLine($"sent_packets: {session.SentPackets}");
             text.AppendLine($"received_packets: {session.ReceivedPackets}");
             text.AppendLine($"sent_bytes: {session.SentBytes}");

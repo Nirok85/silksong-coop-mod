@@ -2,7 +2,7 @@
 
 Development v4.0.4 introduces [protocol v15](docs/protocol-v15.md) and opt-in save sharing. See the [verification table](README.md#verification-by-layer) for release coverage.
 
-Текущий релиз — [v4.0.1](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.1), протокол v12. v4.0.1 содержит только исправления документации. Актуальная бета — [v4.0.4-beta.1](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.4-beta.1), протокол v15. Ограничения проверок указаны в [руководстве по тестированию](docs/testing.md#current-beta).
+Текущий релиз — [v4.0.1](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.1), протокол v12. v4.0.1 содержит только исправления документации. Кандидат в бета-релиз — [v4.0.4-beta.2](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.4-beta.2), протокол v15. Ограничения проверок указаны в [руководстве по тестированию](docs/testing.md#current-beta).
 
 > Остальная часть файла — исторический backlog из 15 пунктов и снимки прошлых
 > релизов. [`docs/improvement-plan-2026-11.md`](docs/improvement-plan-2026-11.md)

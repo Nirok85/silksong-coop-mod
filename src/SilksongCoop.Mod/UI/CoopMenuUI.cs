@@ -70,6 +70,7 @@ namespace SilksongCoop.Mod.UI
         private NetworkPeerId? _watermarkPeerId;
         private int _watermarkRtt;
         private string _watermarkMenuKey = "F10";
+        private CoopLanguage _watermarkLanguage = Loc.Current;
 
         // Disconnect confirmation
         private bool _showDisconnectConfirm = false;
@@ -140,6 +141,7 @@ namespace SilksongCoop.Mod.UI
         public void Initialize(CoopSessionState sessionState, SteamP2PTransport? steamTransport, LiteNetLibTransport? udpTransport, KeybindManager? keybinds = null, QualityPresetManager? qualityPresets = null)
         {
             _sessionState = sessionState;
+            _diagnostics.SessionState = sessionState;
             _steamTransport = steamTransport;
             _udpTransport = udpTransport;
             _keybinds = keybinds;
@@ -209,7 +211,7 @@ namespace SilksongCoop.Mod.UI
                         _currentHostAddress = "";
                         _diagnostics.OnSessionStarted();
                         _toasts.ShowSuccess(Loc.T("Steam lobby created — use Invite Friends"));
-                        _activeTab = Tab.Status;
+                        _activeTab = Tab.Host;
                     }
                     break;
 
@@ -295,7 +297,7 @@ namespace SilksongCoop.Mod.UI
                 return snapshot;
             }
 
-            snapshot.SameScene = plugin.CloneSpawner?.IsRemoteInSameScene(peerId.Value) == true;
+            snapshot.SameScene = plugin.CloneSpawner?.IsRemotePeerInScene(peerId.Value) == true;
             if (plugin.CloneSpawner != null &&
                 plugin.CloneSpawner.TryGetInterpolationDelayMs(peerId.Value, out float delayMs))
             {
@@ -622,7 +624,7 @@ namespace SilksongCoop.Mod.UI
                     advertisedIp = IPAddress.Loopback;
                 }
 
-                var attempt = lifecycle.HostUdp(udpPort, advertisedIp, requireRoomCode: true);
+                var attempt = lifecycle.HostUdp(udpPort, advertisedIp, requireRoomCode: true, bindAddress: advertisedIp);
                 if (attempt.Stage == SessionAttemptStage.Failed)
                 {
                     _reportedFailedAttemptId = attempt.Id;
@@ -635,7 +637,7 @@ namespace SilksongCoop.Mod.UI
 
                 _diagnostics.OnSessionStarted();
                 _toasts.ShowSuccess(Loc.T("UDP room is ready."));
-                _activeTab = Tab.Status;
+                _activeTab = Tab.Host;
             }
             catch (Exception ex)
             {

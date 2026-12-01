@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using SilksongCoop.Core.State;
 using UnityEngine;
 
 namespace SilksongCoop.Mod.UI
@@ -48,6 +49,11 @@ namespace SilksongCoop.Mod.UI
         private float _lastHistorySampleTime;
         private float _currentPing;
         private long _rejectedPackets;
+        private long _decodeErrors;
+        private long _handlerErrors;
+        private string? _lastCompletedSnapshot;
+
+        internal CoopSessionState? SessionState { private get; set; }
 
         #endregion
 
@@ -108,6 +114,7 @@ namespace SilksongCoop.Mod.UI
         /// </summary>
         public void RecordSent(int byteCount)
         {
+            SessionState?.RecordSent(byteCount);
             _bytesOutAccumulator += byteCount;
             _packetsOutAccumulator++;
         }
@@ -121,6 +128,14 @@ namespace SilksongCoop.Mod.UI
         {
             _rejectedPackets++;
         }
+
+        public void RecordDecodeError()
+        {
+            _decodeErrors++;
+            RecordRejected();
+        }
+
+        public void RecordHandlerError() => _handlerErrors++;
 
         /// <summary>
         /// Record incoming bytes. Call whenever a packet is received.
@@ -169,6 +184,7 @@ namespace SilksongCoop.Mod.UI
             if (_sessionActive)
             {
                 _sessionDuration = Time.unscaledTime - _sessionStartTime;
+                _lastCompletedSnapshot = FormatSnapshot("last_completed");
             }
             _sessionActive = false;
             Reset();
@@ -177,12 +193,17 @@ namespace SilksongCoop.Mod.UI
         /// <summary>
         /// Exports a compact diagnostic snapshot as text for bug reports.
         /// </summary>
-        public string ExportSnapshot()
+        public string ExportSnapshot() => _sessionActive
+            ? FormatSnapshot("active")
+            : _lastCompletedSnapshot ?? FormatSnapshot("idle");
+
+        private string FormatSnapshot(string scope)
         {
-            return $"ping={CurrentPing:F1}ms loss={PacketLossPercent:F1}% " +
+            return $"scope={scope} ping={CurrentPing:F1}ms loss={PacketLossPercent:F1}% " +
                    $"bps_out={BytesOutPerSecond} bps_in={BytesInPerSecond} " +
                    $"pps_out={PacketsOutPerSecond} pps_in={PacketsInPerSecond} " +
-                   $"session={SessionDuration:F1}s rejected={_rejectedPackets}";
+                   $"session={SessionDuration:F1}s rejected={_rejectedPackets} " +
+                   $"decode_errors={_decodeErrors} handler_errors={_handlerErrors}";
         }
 
         /// <summary>
@@ -334,6 +355,8 @@ namespace SilksongCoop.Mod.UI
             _packetsInPerSecond = 0f;
             _externalLossPercent = 0f;
             _rejectedPackets = 0;
+            _decodeErrors = 0;
+            _handlerErrors = 0;
         }
 
         #endregion

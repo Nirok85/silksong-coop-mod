@@ -186,6 +186,11 @@ namespace SilksongCoop.Mod
         private int _reconnectAttempts;
         private bool _reconnectIsSteam;
         private string? _reconnectAddress;
+        private HeroController? _appliedVisualHero;
+        private bool _appliedVisualIsPlayer2;
+        private int _mainThreadId;
+        private volatile bool _pendingLanguageRefresh;
+        private bool _applyingUiLanguage;
 
         private Core.State.DesyncDetector? _desyncDetector;
         private Action<Core.State.DesyncDetector.DesyncDetectedEvent>? _desyncHandler;
@@ -203,6 +208,7 @@ namespace SilksongCoop.Mod
         private void Awake()
         {
             Instance = this;
+            _mainThreadId = Environment.CurrentManagedThreadId;
             SteamP2PTransport.Logger = Logger;
             CoopLog.Logger = this;
             Logger.LogInfo($"Initializing {PluginName} v{PluginVersion}...");
@@ -266,6 +272,8 @@ namespace SilksongCoop.Mod
                 LanguageConfig = Config.Bind("UI", "Language", "Auto",
                     new ConfigDescription("UI language: Auto (system), English or Russian",
                         new AcceptableValueList<string>("Auto", "English", "Russian")));
+                LanguageConfig.SettingChanged += (_, _) => _pendingLanguageRefresh = true;
+                Config.ConfigReloaded += (_, _) => _pendingLanguageRefresh = true;
                 OnboardingCompletedConfig = Config.Bind("UI", "OnboardingCompleted", false,
                     "Set to true after the first-run hint is dismissed (the Settings tab can show it again)");
 
@@ -556,17 +564,34 @@ namespace SilksongCoop.Mod
         /// </summary>
         public void ApplyUiLanguage()
         {
-            string requested = LanguageConfig?.Value ?? "Auto";
-            if (!Enum.TryParse(requested, ignoreCase: true, out CoopLanguage language))
+            if (_mainThreadId != 0 && Environment.CurrentManagedThreadId != _mainThreadId)
             {
-                Logger.LogWarning($"[Coop] Unknown UI language '{requested}'; using Auto");
-                language = CoopLanguage.Auto;
-                requested = "Auto";
-                if (LanguageConfig != null) LanguageConfig.Value = "Auto";
+                _pendingLanguageRefresh = true;
+                return;
             }
+            if (_applyingUiLanguage) return;
 
-            Loc.SetLanguage(language, Application.systemLanguage == SystemLanguage.Russian || IsSteamLanguageRussian());
-            Logger.LogInfo($"[Coop] UI language: {Loc.Current} (configured: {requested})");
+            _applyingUiLanguage = true;
+            _pendingLanguageRefresh = false;
+            try
+            {
+                string requested = LanguageConfig?.Value ?? "Auto";
+                if (!Enum.TryParse(requested, ignoreCase: true, out CoopLanguage language))
+                {
+                    Logger.LogWarning($"[Coop] Unknown UI language '{requested}'; using Auto");
+                    language = CoopLanguage.Auto;
+                    requested = "Auto";
+                    if (LanguageConfig != null) LanguageConfig.Value = "Auto";
+                }
+
+                Loc.SetLanguage(language, Application.systemLanguage == SystemLanguage.Russian || IsSteamLanguageRussian());
+                MenuUI?.RefreshLocalizationCaches();
+                Logger.LogInfo($"[Coop] UI language: {Loc.Current} (configured: {requested})");
+            }
+            finally
+            {
+                _applyingUiLanguage = false;
+            }
         }
 
         /// <summary>
@@ -687,7 +712,12 @@ namespace SilksongCoop.Mod
             try
             {
                 var hero = HeroController.instance;
-                if (hero == null || hero.gameObject == null) return;
+                if (hero == null || hero.gameObject == null)
+                {
+                    _appliedVisualHero = null;
+                    _appliedVisualIsPlayer2 = false;
+                    return;
+                }
 
                 var palette = hero.gameObject.GetComponent<PaletteSwapController>() ?? hero.gameObject.AddComponent<PaletteSwapController>();
                 float hueShift = Player2HueShiftConfig?.Value ?? PaletteSwapMath.Player2HueShift;
@@ -696,11 +726,52 @@ namespace SilksongCoop.Mod
 
                 var dash = hero.gameObject.GetComponent<DashTrailController>() ?? hero.gameObject.AddComponent<DashTrailController>();
                 dash.Initialize(isPlayer2);
+
+                _appliedVisualHero = hero;
+                _appliedVisualIsPlayer2 = isPlayer2;
             }
             catch (Exception ex)
             {
                 Logger.LogError($"[Coop] Failed to refresh local visuals: {ex.Message}\n{ex.StackTrace}");
             }
+        }
+
+        private void EnsureLocalVisuals()
+        {
+            var hero = HeroController.instance;
+            if (hero == null || hero.gameObject == null)
+            {
+                _appliedVisualHero = null;
+                _appliedVisualIsPlayer2 = false;
+                return;
+            }
+
+            bool isConnected = SessionState?.IsConnected == true;
+            bool desiredPlayer2 = isConnected && SessionState?.Role == SessionRole.Client;
+            if (desiredPlayer2)
+            {
+                if (!ReferenceEquals(hero, _appliedVisualHero) || !_appliedVisualIsPlayer2)
+                    RefreshLocalVisuals(true);
+            }
+            else if (_appliedVisualIsPlayer2 || (isConnected && !ReferenceEquals(hero, _appliedVisualHero)))
+            {
+                RefreshLocalVisuals(false);
+            }
+        }
+
+        internal void TriggerLocalDashTrail(bool isAirDash)
+        {
+            if (SessionState?.IsConnected != true || SessionState.Role != SessionRole.Client) return;
+            var hero = HeroController.instance;
+            if (hero == null || hero.gameObject == null) return;
+
+            if (!ReferenceEquals(hero, _appliedVisualHero) || !_appliedVisualIsPlayer2 ||
+                hero.gameObject.GetComponent<DashTrailController>() == null)
+            {
+                RefreshLocalVisuals(true);
+            }
+
+            hero.gameObject.GetComponent<DashTrailController>()?.TriggerDash(isAirDash);
         }
         #endregion
 
@@ -868,14 +939,8 @@ namespace SilksongCoop.Mod
                 {
                     var writer = new PacketWriter(buffer);
                     packet.Serialize(ref writer);
-                    ActiveTransport.SendToAll(
-                        buffer,
-                        0,
-                        writer.Position,
-                        DeliveryMethod.ReliableOrdered,
-                        NetworkChannels.Action);
-                    SessionState?.RecordSent(writer.Position);
-                    MenuUI?.Diagnostics?.RecordSent(writer.Position);
+                    PacketSender.SendPayload(ActiveTransport, null, buffer, writer.Position,
+                        DeliveryMethod.ReliableOrdered, NetworkChannels.Action, MenuUI?.Diagnostics);
                 }
                 finally
                 {
@@ -925,6 +990,12 @@ namespace SilksongCoop.Mod
         {
             try
             {
+                if (_pendingLanguageRefresh)
+                {
+                    _pendingLanguageRefresh = false;
+                    ApplyUiLanguage();
+                }
+
                 // Run before polling either transport so queued packets cannot touch a new save.
                 var game = GameManager.instance;
                 if (game != null && game.profileID > 0 && !game.IsMenuScene() &&
@@ -967,6 +1038,7 @@ namespace SilksongCoop.Mod
 
                 // Auto-reconnect attempt
                 if (_reconnectPending && Time.unscaledTime >= _nextReconnectTime &&
+                    SessionState?.Status == SessionStatus.Disconnected &&
                     _sessionService?.CurrentAttempt.Stage != SessionAttemptStage.ResolvingAddress)
                 {
                     _reconnectPending = false;
@@ -993,6 +1065,7 @@ namespace SilksongCoop.Mod
                 }
 
                 SessionState?.AdvanceTick();
+                EnsureLocalVisuals();
 
                 if (SessionState?.IsConnected == true)
                 {
@@ -1002,11 +1075,10 @@ namespace SilksongCoop.Mod
                         for (int i = 0; i < remotePeers.Count; i++)
                         {
                             var remotePeer = remotePeers[i];
-                            DeathCoordinator?.SetRemotePeerInSameScene(
-                                remotePeer,
-                                CloneSpawner.IsRemoteInSameScene(remotePeer));
+                            bool sameScene = CloneSpawner.IsRemoteInSameScene(remotePeer);
+                            DeathCoordinator?.SetRemotePeerInSameScene(remotePeer, sameScene);
 
-                            if (CloneSpawner.TryGetRemotePosition(remotePeer, out float posX, out float posY))
+                            if (sameScene && CloneSpawner.TryGetRemotePosition(remotePeer, out float posX, out float posY))
                             {
                                 DeathCoordinator?.UpdatePartnerPosition(remotePeer, posX, posY);
                             }
@@ -1097,8 +1169,8 @@ namespace SilksongCoop.Mod
                 foreach (var peer in peers)
                 {
                     if (cloneSpawner.IsRemoteInSameScene(peer))
-                        transport.Send(peer, buffer, 0, DesyncChecksumFrame.FrameSize,
-                            DeliveryMethod.Unreliable, NetworkChannels.Desync);
+                        PacketSender.SendPayload(transport, peer, buffer, DesyncChecksumFrame.FrameSize,
+                            DeliveryMethod.Unreliable, NetworkChannels.Desync, MenuUI?.Diagnostics);
                 }
             }
             catch (Exception ex)

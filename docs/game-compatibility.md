@@ -21,7 +21,7 @@ applying Harmony patches. A missing required binding disables co-op. A failure
 while patching a required binding removes this plugin's installed Harmony
 patches. Optional failures appear in the startup log under the affected feature.
 
-BindingCheck verified 41 method signatures and 7 fields against Steam build
+BindingCheck verified 43 method signatures and 7 fields against Steam build
 22479045. Record the compatibility banner and a two-client smoke result when
 validating a game update. BindingCheck reads the installed assemblies. In-game
 validation also exercises Harmony patch installation and the Unity call paths.

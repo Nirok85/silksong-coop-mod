@@ -26,8 +26,8 @@ REQUIRED_LIVE_CHECKS = (
 
 HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
-STABLE_TAG_RE = re.compile(r"^v\d+\.\d+\.\d+$")
-ANY_TAG_RE = re.compile(r"^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
+STABLE_TAG_RE = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+$")
+RELEASE_TAG_RE = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[1-9][0-9]*)?$")
 GAME_BUILD_RE = re.compile(r"^[1-9]\d*$")
 
 
@@ -93,7 +93,7 @@ def verify_build_evidence(
     expected_commit: str | None = None,
     require_stable_tag: bool = True,
 ) -> datetime:
-    tag_re = STABLE_TAG_RE if require_stable_tag else ANY_TAG_RE
+    tag_re = STABLE_TAG_RE if require_stable_tag else RELEASE_TAG_RE
     tag = build.get("tag")
     require(isinstance(tag, str) and tag_re.fullmatch(tag) is not None, "build-evidence.json has invalid tag.")
     if expected_tag is not None:
@@ -157,6 +157,7 @@ def verify_live_evidence(
     require(isinstance(checks, dict) and set(checks.keys()) == set(REQUIRED_LIVE_CHECKS),
             "Live verification must cover all required matrix scenarios cleanly with no missing or extra keys.")
 
+    now = datetime.now(timezone.utc)
     for name in REQUIRED_LIVE_CHECKS:
         entry = checks[name]
         require(isinstance(entry, dict), f"Live check {name} must be a JSON object.")
@@ -165,7 +166,7 @@ def verify_live_evidence(
             require(isinstance(entry.get(text_field), str) and bool(entry[text_field].strip()),
                     f"Live check {name} needs non-empty {text_field}.")
         tested_at = parse_utc(entry.get("tested_at"), f"checks.{name}.tested_at")
-        require(tested_at >= verified_at, f"Live check {name} timestamp predates the CI build ({tested_at} < {verified_at}).")
+        require(verified_at < tested_at <= now, f"Live check {name} timestamp must be after the CI build and at or before now.")
 
 
 def verify_binding_report(report_path: Path) -> None:
@@ -200,7 +201,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--build-evidence", type=Path, required=True, help="Path to build-evidence.json")
     parser.add_argument("--binding-report", type=Path, default=None, help="Optional SilksongCoop.BindingCheck output log")
     parser.add_argument("--dist-dir", type=Path, default=None, help="Optional release archive directory")
-    parser.add_argument("--allow-prerelease", action="store_true", help="Allow -beta/-rc tags when checking beta evidence")
+    parser.add_argument("--allow-prerelease", action="store_true", help="Allow vX.Y.Z-beta.N tags when checking beta evidence")
     args = parser.parse_args(argv)
 
     try:

@@ -246,6 +246,10 @@ namespace SilksongCoop.Core.Networking
             return false;
         }
 
+        internal static bool HasSecret(string? code) =>
+            TryDecode(code, out _, out _) &&
+            NormalizeCode(code!).Length is SecretCodeBodyLength or LegacySecretBodyLength;
+
         private static bool TryDecodeAddressPayload(string payload, out IPAddress ip, out int port)
         {
             ip = IPAddress.None;

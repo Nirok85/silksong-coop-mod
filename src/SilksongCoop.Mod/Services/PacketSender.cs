@@ -81,6 +81,29 @@ namespace SilksongCoop.Mod.Services
             return Send(transport, target, packet, method, channel, bufferSize, diagnostics, logContext);
         }
 
+        // Bytes here are application payload accepted for delivery, counted per recipient.
+        // Transport headers, control traffic and retransmissions are outside this metric.
+        internal static bool SendPayload(INetworkTransport transport, NetworkPeerId? target,
+            byte[] data, int length, DeliveryMethod method, byte channel, INetworkDiagnostics? diagnostics)
+        {
+            if (target is NetworkPeerId peer)
+                return SendToPeer(peer);
+
+            var recipients = transport.ConnectedPeers;
+            bool accepted = recipients.Count > 0;
+            for (int i = 0; i < recipients.Count; i++)
+                accepted &= SendToPeer(recipients[i]);
+
+            return accepted;
+
+            bool SendToPeer(NetworkPeerId recipient)
+            {
+                if (!transport.Send(recipient, data, 0, length, method, channel)) return false;
+                diagnostics?.RecordSent(length);
+                return true;
+            }
+        }
+
         private static bool Send<T>(
             INetworkTransport transport,
             NetworkPeerId? target,
@@ -108,16 +131,12 @@ namespace SilksongCoop.Mod.Services
                 var writer = new PacketWriter(buffer);
                 packet.Serialize(ref writer);
 
-                bool accepted = target.HasValue
-                    ? transport.Send(target.Value, buffer, 0, writer.Position, method, channel)
-                    : transport.SendToAll(buffer, 0, writer.Position, method, channel);
-                if (!accepted)
+                if (!SendPayload(transport, target, buffer, writer.Position, method, channel, diagnostics))
                 {
                     CoopLog.Warn($"{prefix} Failed sending {typeof(T).Name} to {targetDesc}: transport refused");
                     return false;
                 }
 
-                diagnostics?.RecordSent(writer.Position);
                 return true;
             }
             catch (Exception ex)

@@ -190,6 +190,7 @@ namespace SilksongCoop.Mod.Visuals
             GameObject? ghostGo = null;
             try
             {
+                _sourceSprite ??= GetComponent<tk2dSprite>() ?? GetComponentInChildren<tk2dSprite>();
                 if (_sourceSprite == null || _sourceSprite.Collection == null) return;
 
                 if (_activeGhosts.Count >= GhostBudget) return;

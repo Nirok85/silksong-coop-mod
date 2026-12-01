@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Unit tests for scripts/verify-live-evidence.py."""
 
+from datetime import datetime, timedelta, timezone
 import hashlib
 import importlib.util
 import json
@@ -15,32 +16,32 @@ MOD = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MOD)
 
 
-def make_build(dist_dir: Path | None = None) -> dict:
+def make_build(dist_dir: Path | None = None, tag: str = "v4.0.4") -> dict:
     manifest_sha = "b" * 64
     if dist_dir is not None:
         lines = []
         for name in (
-            "SilksongCoop_v4.0.4.zip",
-            "SilksongCoop_v4.0.4_plugin-only.zip",
-            "SilksongCoop_v4.0.4_Thunderstore.zip",
+            f"SilksongCoop_{tag}.zip",
+            f"SilksongCoop_{tag}_plugin-only.zip",
+            f"SilksongCoop_{tag}_Thunderstore.zip",
         ):
             payload = f"payload:{name}".encode("utf-8")
             (dist_dir / name).write_bytes(payload)
             digest = hashlib.sha256(payload).hexdigest().lower()
             lines.append(f"{digest}  {name}")
-        sums_path = dist_dir / "SilksongCoop_v4.0.4_SHA256SUMS.txt"
+        sums_path = dist_dir / f"SilksongCoop_{tag}_SHA256SUMS.txt"
         sums_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         manifest_sha = hashlib.sha256(sums_path.read_bytes()).hexdigest().lower()
 
     return {
-        "tag": "v4.0.4",
+        "tag": tag,
         "run_id": 12345,
         "run_attempt": 1,
         "commit": "a" * 40,
         "game_build": "22479045",
         "game_assembly_sha256": "c" * 64,
         "os": "Linux/X64",
-        "verified_at": "2026-12-01T12:00:00Z",
+        "verified_at": "2025-12-01T12:00:00Z",
         "mod_build": "pass",
         "game_bindings": "pass",
         "core_and_adapter_tests": "pass",
@@ -62,7 +63,7 @@ def make_live(build: dict) -> dict:
                 "result": "pass",
                 "os": "Windows 11 + Linux",
                 "executor": "Nirok",
-                "tested_at": "2026-12-01T13:00:00Z",
+                "tested_at": "2025-12-01T13:00:00Z",
                 "notes": f"Verified {name} on two clients.",
             }
             for name in MOD.REQUIRED_LIVE_CHECKS
@@ -117,12 +118,26 @@ class VerifyLiveEvidenceTests(unittest.TestCase):
         # Allowed only when prerelease check is explicitly requested
         MOD.verify_live_evidence(live, build, require_stable_tag=False)
 
-    def test_timestamp_predating_build_is_rejected(self) -> None:
+    def test_beta_archive_names_include_the_full_tag(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            build = make_build(directory, tag="v4.0.4-beta.2")
+            MOD.verify_live_evidence(make_live(build), build, require_stable_tag=False)
+            MOD.verify_dist_dir(directory, build)
+            beta = directory / "SilksongCoop_v4.0.4-beta.2.zip"
+            beta.rename(directory / "SilksongCoop_v4.0.4.zip")
+            with self.assertRaisesRegex(ValueError, "Missing release archive"):
+                MOD.verify_dist_dir(directory, build)
+
+    def test_timestamp_must_be_after_build_and_at_or_before_now(self) -> None:
         build = make_build()
         live = make_live(build)
-        live["checks"]["death_revive"]["tested_at"] = "2026-12-01T11:59:59Z"
-        with self.assertRaisesRegex(ValueError, "predates"):
-            MOD.verify_live_evidence(live, build)
+        future = datetime.now(timezone.utc) + timedelta(days=1)
+        for tested_at in ("2025-12-01T11:59:59Z", build["verified_at"], future.isoformat()):
+            with self.subTest(tested_at=tested_at):
+                live["checks"]["death_revive"]["tested_at"] = tested_at
+                with self.assertRaisesRegex(ValueError, "after the CI build and at or before now"):
+                    MOD.verify_live_evidence(live, build)
 
     def test_template_example_fails_verification(self) -> None:
         example_path = SCRIPT_PATH.parent.parent / "docs" / "live-verification.example.json"

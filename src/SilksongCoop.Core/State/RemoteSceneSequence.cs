@@ -19,8 +19,12 @@ namespace SilksongCoop.Core.State
             return true;
         }
 
-        public bool AcceptTransform(uint generation, uint tick)
+        public bool AcceptTransform(uint generation, uint tick) =>
+            AcceptTransform(generation, tick, out _);
+
+        public bool AcceptTransform(uint generation, uint tick, out bool generationChanged)
         {
+            generationChanged = false;
             if (_hasGeneration && generation != _generation &&
                 !RevisionLedger.IsNewer(generation, _generation))
                 return false;
@@ -28,6 +32,7 @@ namespace SilksongCoop.Core.State
                 !RevisionLedger.IsNewer(tick, _transformTick))
                 return false;
 
+            generationChanged = !HasTransform || generation != _generation;
             _hasGeneration = true;
             _generation = generation;
             _transformTick = tick;

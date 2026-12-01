@@ -4,6 +4,12 @@ using System.Text;
 
 namespace SilksongCoop.Core.Protocol
 {
+    /// <summary>A packet could not be decoded from the supplied data.</summary>
+    public sealed class PacketDecodeException : InvalidOperationException
+    {
+        public PacketDecodeException(string message) : base(message) { }
+    }
+
     /// <summary>
     /// Zero-allocation ref struct for deserializing binary protocol data from a ReadOnlySpan.
     /// </summary>
@@ -185,8 +191,8 @@ namespace SilksongCoop.Core.Protocol
 
         private void EnsureAvailable(int count)
         {
-            if (_position + count > _buffer.Length)
-                throw new InvalidOperationException($"Buffer underflow: requested {count} bytes, but only {_buffer.Length - _position} bytes remain.");
+            if (count > Remaining)
+                throw new PacketDecodeException($"Buffer underflow: requested {count} bytes, but only {_buffer.Length - _position} bytes remain.");
         }
     }
 }

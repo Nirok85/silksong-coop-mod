@@ -75,6 +75,7 @@ namespace SilksongCoop.Core.State
                 if (!duplicatePickup)
                 {
                     _activeCurrencies.Add(currency);
+                    _committedActiveCurrencies.Add(currency);
                     packetSequence = ++_currencySequence;
 
                     // The local game is authoritative for this player's wallet snapshot.
@@ -86,6 +87,9 @@ namespace SilksongCoop.Core.State
                         int next = (int)Math.Clamp((long)_sharedRosaries + deltaAmount, int.MinValue, PacketValidator.MaxReasonableCurrency);
                         if (newTotal > 0) next = Math.Min(newTotal, PacketValidator.MaxReasonableCurrency);
                         _sharedRosaries = next;
+                        _committedRosaries = newTotal > 0
+                            ? next
+                            : (int)Math.Clamp((long)_committedRosaries + deltaAmount, int.MinValue, PacketValidator.MaxReasonableCurrency);
                         currentWallet = Math.Max(0, _sharedRosaries);
                     }
                     else
@@ -93,6 +97,9 @@ namespace SilksongCoop.Core.State
                         int next = (int)Math.Clamp((long)_sharedShellShards + deltaAmount, int.MinValue, PacketValidator.MaxReasonableCurrency);
                         if (newTotal > 0) next = Math.Min(newTotal, PacketValidator.MaxReasonableCurrency);
                         _sharedShellShards = next;
+                        _committedShellShards = newTotal > 0
+                            ? next
+                            : (int)Math.Clamp((long)_committedShellShards + deltaAmount, int.MinValue, PacketValidator.MaxReasonableCurrency);
                         currentWallet = Math.Max(0, _sharedShellShards);
                     }
                 }
@@ -142,7 +149,7 @@ namespace SilksongCoop.Core.State
         }
 
         private void TrackClaimedPickup(
-            CurrencyType currency, ulong pickupKey, float x, float y, bool observedLocally = false)
+            CurrencyType currency, ulong pickupKey, float x, float y, bool observedLocally = false, Guid stagedTransactionId = default)
         {
             _claimedPickups.Add(new ClaimedPickup
             {
@@ -150,7 +157,8 @@ namespace SilksongCoop.Core.State
                 X = x,
                 Y = y,
                 Currency = currency,
-                ObservedLocally = observedLocally
+                ObservedLocally = observedLocally,
+                StagedTransactionId = stagedTransactionId
             });
 
             while (_claimedPickups.Count > MaxTrackedPickupKeys)
@@ -165,6 +173,19 @@ namespace SilksongCoop.Core.State
             {
                 _lastCurrencySequences.Remove((peer, CurrencyType.Rosaries));
                 _lastCurrencySequences.Remove((peer, CurrencyType.ShellShards));
+                _stagedCurrencySequences.Remove((peer, CurrencyType.Rosaries));
+                _stagedCurrencySequences.Remove((peer, CurrencyType.ShellShards));
+                _pendingFailedCurrency.Remove((peer, CurrencyType.Rosaries));
+                _pendingFailedCurrency.Remove((peer, CurrencyType.ShellShards));
+            }
+        }
+
+        public bool HasStagedCurrency
+        {
+            get
+            {
+                lock (_transactionLock)
+                    return _stagedTransactions.Count > 0;
             }
         }
 
@@ -174,26 +195,166 @@ namespace SilksongCoop.Core.State
                 return (_sharedRosaries, _sharedShellShards);
         }
 
+        public (int Rosaries, int Shards) GetCommittedWalletBalances()
+        {
+            lock (_transactionLock)
+                return (_committedRosaries, _committedShellShards);
+        }
+
+        public void CommitStagedCurrency()
+        {
+            lock (_transactionLock)
+            {
+                CommitStagedCurrencyLocked(null);
+            }
+        }
+
+        public void RollbackStagedCurrency()
+        {
+            lock (_transactionLock)
+            {
+                RollbackStagedCurrencyLocked(null);
+            }
+        }
+
+        private void CommitStagedCurrencyLocked(CurrencyType? filterCurrency)
+        {
+            if (_stagedTransactions.Count == 0)
+            {
+                if (!filterCurrency.HasValue || filterCurrency.Value == CurrencyType.Rosaries)
+                    _committedRosaries = _sharedRosaries;
+                if (!filterCurrency.HasValue || filterCurrency.Value == CurrencyType.ShellShards)
+                    _committedShellShards = _sharedShellShards;
+                return;
+            }
+
+            var committedIds = new HashSet<Guid>();
+            for (int i = 0; i < _stagedTransactions.Count; i++)
+            {
+                var entry = _stagedTransactions[i];
+                if (filterCurrency.HasValue && entry.Packet.Currency != filterCurrency.Value)
+                    continue;
+
+                committedIds.Add(entry.Packet.TransactionId);
+                _stagedTransactionIds.Remove(entry.Packet.TransactionId);
+
+                if (_processedTransactions.Add(entry.Packet.TransactionId))
+                    RecordTransactionOrder(entry.Packet.TransactionId);
+
+                if (entry.AdvanceSequence)
+                {
+                    var key = (entry.Sender, entry.Packet.Currency);
+                    if (!_lastCurrencySequences.TryGetValue(key, out uint prev) ||
+                        IsNewerSequence(entry.Packet.PickupUniqueId, prev))
+                    {
+                        _lastCurrencySequences[key] = entry.Packet.PickupUniqueId;
+                    }
+                    _stagedCurrencySequences.Remove(key);
+                }
+
+                if (entry.Packet.DeltaAmount != 0)
+                    _committedActiveCurrencies.Add(entry.Packet.Currency);
+            }
+
+            if (committedIds.Count > 0)
+            {
+                _stagedTransactions.RemoveAll(entry => committedIds.Contains(entry.Packet.TransactionId));
+                for (int i = 0; i < _claimedPickups.Count; i++)
+                {
+                    var pickup = _claimedPickups[i];
+                    if (pickup.StagedTransactionId != Guid.Empty && committedIds.Contains(pickup.StagedTransactionId))
+                    {
+                        pickup.StagedTransactionId = Guid.Empty;
+                        _claimedPickups[i] = pickup;
+                    }
+                }
+            }
+
+            if (!filterCurrency.HasValue || filterCurrency.Value == CurrencyType.Rosaries)
+                _committedRosaries = _sharedRosaries;
+            if (!filterCurrency.HasValue || filterCurrency.Value == CurrencyType.ShellShards)
+                _committedShellShards = _sharedShellShards;
+        }
+
+        private void RollbackStagedCurrencyLocked(CurrencyType? filterCurrency)
+        {
+            if (_stagedTransactions.Count == 0)
+                return;
+
+            var rolledBackIds = new HashSet<Guid>();
+            for (int i = 0; i < _stagedTransactions.Count; i++)
+            {
+                var entry = _stagedTransactions[i];
+                if (filterCurrency.HasValue && entry.Packet.Currency != filterCurrency.Value)
+                    continue;
+
+                rolledBackIds.Add(entry.Packet.TransactionId);
+                _stagedTransactionIds.Remove(entry.Packet.TransactionId);
+                if (entry.PreSeedDelta != 0)
+                {
+                    if (entry.Packet.Currency == CurrencyType.Rosaries)
+                        _preSeedRemoteDeltaRosaries -= entry.PreSeedDelta;
+                    else
+                        _preSeedRemoteDeltaShards -= entry.PreSeedDelta;
+                }
+            }
+
+            if (rolledBackIds.Count == 0)
+                return;
+
+            _stagedTransactions.RemoveAll(entry => rolledBackIds.Contains(entry.Packet.TransactionId));
+            _claimedPickups.RemoveAll(pickup => pickup.StagedTransactionId != Guid.Empty && rolledBackIds.Contains(pickup.StagedTransactionId));
+            _seedTransactions.RemoveAll(seedEntry => rolledBackIds.Contains(seedEntry.Packet.TransactionId));
+
+            var keysToRemove = new List<(NetworkPeerId, CurrencyType)>();
+            foreach (var key in _stagedCurrencySequences.Keys)
+            {
+                if (!filterCurrency.HasValue || key.Currency == filterCurrency.Value)
+                    keysToRemove.Add(key);
+            }
+            for (int i = 0; i < keysToRemove.Count; i++)
+                _stagedCurrencySequences.Remove(keysToRemove[i]);
+
+            if (!filterCurrency.HasValue || filterCurrency.Value == CurrencyType.Rosaries)
+                _sharedRosaries = _committedRosaries;
+            if (!filterCurrency.HasValue || filterCurrency.Value == CurrencyType.ShellShards)
+                _sharedShellShards = _committedShellShards;
+
+            _activeCurrencies.Clear();
+            foreach (var currency in _committedActiveCurrencies)
+                _activeCurrencies.Add(currency);
+            for (int i = 0; i < _stagedTransactions.Count; i++)
+            {
+                if (_stagedTransactions[i].Packet.DeltaAmount != 0)
+                    _activeCurrencies.Add(_stagedTransactions[i].Packet.Currency);
+            }
+        }
+
         public void SeedWallet(CurrencyType currency, int total, long pendingLocalDelta, long pendingRemoteDelta = 0)
         {
             int visible;
             lock (_transactionLock)
             {
+                RollbackStagedCurrencyLocked(currency);
+                _pendingFailedCurrency.Clear();
                 long remoteDelta = pendingRemoteDelta;
 
                 int value = (int)Math.Clamp(total + pendingLocalDelta + remoteDelta, int.MinValue, PacketValidator.MaxReasonableCurrency);
                 if (currency == CurrencyType.Rosaries)
                 {
                     _sharedRosaries = value;
+                    _committedRosaries = value;
                     _preSeedRemoteDeltaRosaries = 0;
                 }
                 else
                 {
                     _sharedShellShards = value;
+                    _committedShellShards = value;
                     _preSeedRemoteDeltaShards = 0;
                 }
                 _seededCurrencies.Add(currency);
                 _activeCurrencies.Add(currency);
+                _committedActiveCurrencies.Add(currency);
                 visible = Math.Max(0, value);
             }
 
@@ -228,23 +389,54 @@ namespace SilksongCoop.Core.State
                 {
                     var sequenceKey = (sender, packet.Currency);
 
+                    if (_processedTransactions.Contains(packet.TransactionId))
+                    {
+                        return CurrencyApplyResult.AlreadyProcessed; // Duplicate transaction, ignore
+                    }
+
+                    if (_stagedTransactionIds.Contains(packet.TransactionId))
+                    {
+                        return CurrencyApplyResult.Deferred; // Still staged, not yet save-committed
+                    }
+
                     // Reject replayed/out-of-order snapshots even after their GUID has been
                     // evicted from the 500-entry FIFO. Packets from this build always carry
                     // a per-sender sequence; the value 0 keeps older/manual callers working.
                     bool advanceSequence = false;
-                    if (packet.PickupUniqueId > 0 || _lastCurrencySequences.ContainsKey(sequenceKey))
+                    if (packet.PickupUniqueId > 0 ||
+                        _lastCurrencySequences.ContainsKey(sequenceKey) ||
+                        _stagedCurrencySequences.ContainsKey(sequenceKey))
                     {
+                        uint effectiveLast = 0;
+                        bool hasLast = false;
+                        if (_lastCurrencySequences.TryGetValue(sequenceKey, out uint committedSeq))
+                        {
+                            effectiveLast = committedSeq;
+                            hasLast = true;
+                        }
+                        if (_stagedCurrencySequences.TryGetValue(sequenceKey, out uint stagedSeq) &&
+                            (!hasLast || IsNewerSequence(stagedSeq, effectiveLast)))
+                        {
+                            effectiveLast = stagedSeq;
+                            hasLast = true;
+                        }
+
                         // Wraparound-safe: a uint sequence that has wrapped is still newer when
                         // the signed difference is positive. A reconnect resets the sequences,
                         // but a long-lived session must not reject everything after 2^32 sends.
-                        if (_lastCurrencySequences.TryGetValue(sequenceKey, out uint lastSequence) &&
-                            !IsNewerSequence(packet.PickupUniqueId, lastSequence))
+                        if (hasLast && !IsNewerSequence(packet.PickupUniqueId, effectiveLast))
                         {
-                            return _processedTransactions.Contains(packet.TransactionId)
-                                ? CurrencyApplyResult.AlreadyProcessed
-                                : CurrencyApplyResult.Rejected;
+                            return CurrencyApplyResult.Rejected;
                         }
                         advanceSequence = true;
+                    }
+
+                    if (_pendingFailedCurrency.TryGetValue(sequenceKey, out var blocked) &&
+                        packet.TransactionId != blocked.TransactionId)
+                    {
+                        if (advanceSequence && !IsNewerSequence(packet.PickupUniqueId, blocked.Sequence))
+                            return CurrencyApplyResult.Rejected;
+                        return CurrencyApplyResult.Failed;
                     }
 
                     // The same physical drop exists in both simulations. If this drop was
@@ -253,16 +445,16 @@ namespace SilksongCoop.Core.State
                     if (packet.PickupKey != 0 &&
                         IsPickupAlreadyClaimed(packet.Currency, packet.PickupKey))
                     {
+                        if (_pendingFailedCurrency.TryGetValue(sequenceKey, out var blockedClaimed) &&
+                            blockedClaimed.TransactionId == packet.TransactionId)
+                        {
+                            _pendingFailedCurrency.Remove(sequenceKey);
+                        }
                         if (_processedTransactions.Add(packet.TransactionId))
                             RecordTransactionOrder(packet.TransactionId);
                         if (advanceSequence)
                             _lastCurrencySequences[sequenceKey] = packet.PickupUniqueId;
                         return CurrencyApplyResult.AlreadyProcessed;
-                    }
-
-                    if (_processedTransactions.Contains(packet.TransactionId))
-                    {
-                        return CurrencyApplyResult.AlreadyProcessed; // Duplicate transaction, ignore
                     }
 
                     if (_collectingWalletSeed && delta != 0 && _seedTransactions.Count >= 4096)
@@ -308,34 +500,42 @@ namespace SilksongCoop.Core.State
                         catch (Exception ex)
                         {
                             Log($"[VitalsSyncService] LocalCurrencyWriter error: {ex.Message}");
+                            if (!_pendingFailedCurrency.ContainsKey(sequenceKey))
+                                _pendingFailedCurrency[sequenceKey] = (packet.PickupUniqueId, packet.TransactionId);
                             return CurrencyApplyResult.Failed;
                         }
                         if (writeStatus == CurrencyWriteStatus.Failed)
+                        {
+                            if (!_pendingFailedCurrency.ContainsKey(sequenceKey))
+                                _pendingFailedCurrency[sequenceKey] = (packet.PickupUniqueId, packet.TransactionId);
                             return CurrencyApplyResult.Failed;
+                        }
                     }
 
-                    if (advanceSequence)
-                        _lastCurrencySequences[sequenceKey] = packet.PickupUniqueId;
-                    _processedTransactions.Add(packet.TransactionId);
-                    RecordTransactionOrder(packet.TransactionId);
-
-                    if (packet.PickupKey != 0)
+                    if (_pendingFailedCurrency.TryGetValue(sequenceKey, out var resolved) &&
+                        resolved.TransactionId == packet.TransactionId)
                     {
-                        TrackClaimedPickup(
-                            packet.Currency, packet.PickupKey, packet.PickupX, packet.PickupY);
-                        claimedPickup = true;
+                        _pendingFailedCurrency.Remove(sequenceKey);
                     }
+
+                    bool isStaged = writeStatus == CurrencyWriteStatus.Deferred;
+                    int preSeedDelta = 0;
+                    bool addedSeed = false;
 
                     if (delta != 0)
                     {
                         if (!_seededCurrencies.Contains(packet.Currency))
                         {
+                            preSeedDelta = delta;
                             if (isRosaries) _preSeedRemoteDeltaRosaries += delta;
                             else _preSeedRemoteDeltaShards += delta;
                         }
 
                         if (_collectingWalletSeed)
+                        {
                             _seedTransactions.Add((sender, packet, delta));
+                            addedSeed = true;
+                        }
                     }
 
                     if (markActive)
@@ -345,6 +545,49 @@ namespace SilksongCoop.Core.State
                     {
                         if (isRosaries) _sharedRosaries = nextInternal;
                         else _sharedShellShards = nextInternal;
+                    }
+
+                    if (isStaged)
+                    {
+                        if (advanceSequence)
+                            _stagedCurrencySequences[sequenceKey] = packet.PickupUniqueId;
+                        _stagedTransactionIds.Add(packet.TransactionId);
+                        _stagedTransactions.Add(new StagedCurrencyTransaction
+                        {
+                            Sender = sender,
+                            Packet = packet,
+                            AdvanceSequence = advanceSequence,
+                            AddedSeedTransaction = addedSeed,
+                            PreSeedDelta = preSeedDelta
+                        });
+                        if (packet.PickupKey != 0)
+                        {
+                            TrackClaimedPickup(
+                                packet.Currency, packet.PickupKey, packet.PickupX, packet.PickupY,
+                                stagedTransactionId: packet.TransactionId);
+                            claimedPickup = true;
+                        }
+                    }
+                    else
+                    {
+                        CommitStagedCurrencyLocked(packet.Currency);
+                        if (advanceSequence)
+                            _lastCurrencySequences[sequenceKey] = packet.PickupUniqueId;
+                        _processedTransactions.Add(packet.TransactionId);
+                        RecordTransactionOrder(packet.TransactionId);
+                        if (markActive)
+                            _committedActiveCurrencies.Add(packet.Currency);
+                        if (delta != 0 || adoptSnapshot)
+                        {
+                            if (isRosaries) _committedRosaries = nextInternal;
+                            else _committedShellShards = nextInternal;
+                        }
+                        if (packet.PickupKey != 0)
+                        {
+                            TrackClaimedPickup(
+                                packet.Currency, packet.PickupKey, packet.PickupX, packet.PickupY);
+                            claimedPickup = true;
+                        }
                     }
                 }
 

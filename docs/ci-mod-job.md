@@ -21,11 +21,11 @@ absolute managed assembly directory outside the checkout. Restrict the
 matching `v*`. The workflow then runs
 the full release preflight, including Mod/Core builds, game binding checks and
 tests. Set `SILKSONG_GAME_BUILD` to the installed Steam Build ID for stable
-tags. CI compares the variable with the Steam app manifest in the library
+and beta tags. CI compares the variable with the Steam app manifest in the library
 containing `ManagedDir` and hashes the installed game assembly. CI verifies
-all three archives and uploads `silksong-stable` with the game assembly hash,
-release commit, platform, run attempt and archive manifest hash. Protect stable
-tags with a repository ruleset.
+all three archives and uploads `silksong-stable` or `silksong-beta` with the
+binding report, game assembly hash, release commit, platform, run attempt and archive
+manifest hash. Protect both tag patterns with a repository ruleset.
 
 A skipped job means the game build was not checked. A successful build does not
 exercise Unity or Steam. Use the live scenarios in the [release checklist](release-checklist.md)

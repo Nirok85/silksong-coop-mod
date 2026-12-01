@@ -70,10 +70,12 @@ namespace SilksongCoop.Mod.UI
         private bool _peerSnapshotInitialized;
         private float _nextPeerSummaryRefreshTime;
         private const float PeerSummaryRefreshInterval = 0.25f;
+        private CoopLanguage _cachedPartnerLanguage = Loc.Current;
 
         private string _cachedSessionSummary = string.Empty;
         private float _nextSessionSummaryRefreshTime;
         private const float SessionSummaryRefreshInterval = 0.25f;
+        private CoopLanguage _cachedSummaryLanguage = Loc.Current;
 
         private GUIStyle CreateOverlayStyle(int fontSize, FontStyle style, Color textColor)
         {
@@ -187,6 +189,20 @@ namespace SilksongCoop.Mod.UI
         public string CachedSessionSummary => _cachedSessionSummary;
 
         /// <summary>
+        /// Clears cached localized summary strings so the next draw rebuilds them in the active language.
+        /// </summary>
+        public void InvalidateLocalizationCache()
+        {
+            _cachedSessionSummary = string.Empty;
+            _nextSessionSummaryRefreshTime = 0f;
+            _cachedSummaryLanguage = Loc.Current;
+            _cachedPartnerSummary = string.Empty;
+            _peerSnapshotInitialized = false;
+            _nextPeerSummaryRefreshTime = 0f;
+            _cachedPartnerLanguage = Loc.Current;
+        }
+
+        /// <summary>
         /// Renders the diagnostics overlay GUI. Call from OnGUI when visible.
         /// </summary>
         public void OnGUI()
@@ -250,8 +266,12 @@ namespace SilksongCoop.Mod.UI
                 // Summary line (throttled to 250ms to eliminate per-frame allocations)
                 var summaryStyle = _summaryStyle ??= CreateOverlayStyle(11, FontStyle.Normal, Color.white);
                 float now = Time.unscaledTime;
-                if (now >= _nextSessionSummaryRefreshTime || string.IsNullOrEmpty(_cachedSessionSummary))
+                CoopLanguage activeLanguage = Loc.Current;
+                if (activeLanguage != _cachedSummaryLanguage ||
+                    now >= _nextSessionSummaryRefreshTime ||
+                    string.IsNullOrEmpty(_cachedSessionSummary))
                 {
+                    _cachedSummaryLanguage = activeLanguage;
                     _nextSessionSummaryRefreshTime = now + SessionSummaryRefreshInterval;
                     string rejected = _diagnostics.RejectedPackets > 0
                         ? Loc.T("  |  Rejected: {0}", _diagnostics.RejectedPackets)
@@ -273,10 +293,12 @@ namespace SilksongCoop.Mod.UI
                 cursorY += 18f;
                 if (_peerProvider != null)
                 {
-                    if (now >= _nextPeerSummaryRefreshTime)
+                    bool partnerLanguageChanged = activeLanguage != _cachedPartnerLanguage;
+                    if (partnerLanguageChanged || now >= _nextPeerSummaryRefreshTime)
                     {
                         var peer = _peerProvider();
-                        bool changed = !_peerSnapshotInitialized ||
+                        bool changed = partnerLanguageChanged ||
+                            !_peerSnapshotInitialized ||
                             peer.Connected != _lastPeerSnapshot.Connected ||
                             peer.SameScene != _lastPeerSnapshot.SameScene ||
                             peer.PartnerAlive != _lastPeerSnapshot.PartnerAlive ||
@@ -287,6 +309,7 @@ namespace SilksongCoop.Mod.UI
                         {
                             _lastPeerSnapshot = peer;
                             _peerSnapshotInitialized = true;
+                            _cachedPartnerLanguage = activeLanguage;
                             _cachedPartnerSummary = FormatPartnerSummary(peer);
                         }
                         _nextPeerSummaryRefreshTime = now + PeerSummaryRefreshInterval;

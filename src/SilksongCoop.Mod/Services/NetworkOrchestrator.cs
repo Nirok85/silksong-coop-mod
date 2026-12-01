@@ -271,20 +271,8 @@ namespace SilksongCoop.Mod.Services
                     // list always contained RemotePeerId.
                     for (int i = 0; i < recipients.Count; i++)
                     {
-                        bool accepted = transport.Send(
-                            recipients[i],
-                            buffer,
-                            0,
-                            writer.Position,
-                            DeliveryMethod.Unreliable,
-                            NetworkChannels.Transform);
-
-                        if (accepted)
-                        {
-                            session.RecordSent(writer.Position);
-                            Diagnostics?.RecordSent(writer.Position);
-                        }
-                        else
+                        if (!PacketSender.SendPayload(transport, recipients[i], buffer, writer.Position,
+                                DeliveryMethod.Unreliable, NetworkChannels.Transform, Diagnostics))
                         {
                             SilksongCoopPlugin.LogWarn($"[NetworkOrchestrator] Transform send refused for peer {recipients[i].Value}.");
                         }

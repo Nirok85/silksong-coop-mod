@@ -10,7 +10,9 @@ param(
     [switch]$SkipBundle,
     [switch]$AllowUnpinnedBepInEx,
     [switch]$NoRestore,
-    [string]$NuGetConfig = $env:NUGET_CONFIG
+    [string]$NuGetConfig = $env:NUGET_CONFIG,
+    [ValidateScript({ $_ -cmatch '^v[0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[1-9][0-9]*)?$' })]
+    [string]$Tag
 )
 
 $ErrorActionPreference = 'Stop'
@@ -35,9 +37,17 @@ if ($LASTEXITCODE -ne 0) { throw "Release build failed: $LASTEXITCODE" }
 $project = [xml](Get-Content -LiteralPath (Join-Path $root 'src/SilksongCoop.Mod/SilksongCoop.Mod.csproj') -Raw)
 $version = [string]($project.Project.PropertyGroup | Where-Object Version | Select-Object -First 1).Version
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Mod project must declare a three-part release version' }
+if ($Tag) {
+    $archiveVersion = $Tag.Substring(1)
+    if (($archiveVersion -split '-', 2)[0] -cne $version) {
+        throw "Release tag $Tag differs from Mod project version $version."
+    }
+} else {
+    $archiveVersion = $version
+}
 if ([string]::IsNullOrWhiteSpace($OutputDir)) { $OutputDir = Join-Path $root 'dist' }
 $target = [IO.Path]::GetFullPath($OutputDir, (Get-Location).Path)
-if ($SkipBundle -and (Test-Path -LiteralPath (Join-Path $target "SilksongCoop_v$version.zip"))) {
+if ($SkipBundle -and (Test-Path -LiteralPath (Join-Path $target "SilksongCoop_v$archiveVersion.zip"))) {
     throw 'Use a separate output directory for -SkipBundle to avoid mixing package sets.'
 }
 
@@ -119,8 +129,8 @@ try {
     Copy-Item -LiteralPath (Join-Path $root 'THIRD-PARTY-NOTICES.md') -Destination $pluginDir
     Copy-Item -LiteralPath (Join-Path $root 'LICENSES') -Destination $pluginDir -Recurse
 
-    New-PortableZip $plugin (Join-Path $zipDir "SilksongCoop_v${version}_plugin-only.zip")
-    New-PortableZip $ts (Join-Path $zipDir "SilksongCoop_v${version}_Thunderstore.zip")
+    New-PortableZip $plugin (Join-Path $zipDir "SilksongCoop_v${archiveVersion}_plugin-only.zip")
+    New-PortableZip $ts (Join-Path $zipDir "SilksongCoop_v${archiveVersion}_Thunderstore.zip")
     if (-not $SkipBundle) {
         $win = Join-Path $work 'win'
         $loaderPath = Get-LoaderArchive $work
@@ -138,16 +148,16 @@ try {
         $destination = Join-Path $win 'BepInEx/plugins'
         New-Item -ItemType Directory -Path $destination -Force | Out-Null
         Copy-Item -LiteralPath $pluginDir -Destination $destination -Recurse
-        New-PortableZip $win (Join-Path $zipDir "SilksongCoop_v$version.zip")
+        New-PortableZip $win (Join-Path $zipDir "SilksongCoop_v$archiveVersion.zip")
     }
 
-    $names = @(Get-ReleaseArchiveNames $version (-not $SkipBundle))
-    $sums = "SilksongCoop_v${version}_SHA256SUMS.txt"
+    $names = @(Get-ReleaseArchiveNames $archiveVersion (-not $SkipBundle))
+    $sums = "SilksongCoop_v${archiveVersion}_SHA256SUMS.txt"
     $names | ForEach-Object {
         $hash = (Get-FileHash -LiteralPath (Join-Path $zipDir $_)).Hash.ToLowerInvariant()
         "$hash  $_"
     } | Set-Content -LiteralPath (Join-Path $zipDir $sums) -Encoding ascii
-    & (Join-Path $PSScriptRoot 'verify-artifacts.ps1') -Version $version -Directory $zipDir -SkipBundle:$SkipBundle
+    & (Join-Path $PSScriptRoot 'verify-artifacts.ps1') -Version $archiveVersion -Directory $zipDir -SkipBundle:$SkipBundle
     if ($LASTEXITCODE -ne 0) { throw 'Artifact verification failed' }
 
     New-Item -ItemType Directory -Path $target -Force | Out-Null

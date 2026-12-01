@@ -23,7 +23,11 @@ namespace SilksongCoop.Mod.Services
         private long _nextId;
 
         public CoopSessionState SessionState { get; }
-        public SessionAttempt CurrentAttempt { get; private set; }
+        internal SessionAttempt ActiveAttempt { get; private set; }
+        internal bool HasManualUdpResolution => _pendingUdp is { Reconnecting: false };
+        public SessionAttempt CurrentAttempt => _pendingUdp is { } pending
+            ? new SessionAttempt(pending.Id, SessionAttemptStage.ResolvingAddress, pending.Target.ConnectionAddress)
+            : ActiveAttempt;
         public event Action<SessionAttempt>? AttemptChanged;
 
         public SessionService(IEventBus eventBus, ITransportService transportService, SilksongCoopPlugin plugin, CoopSessionState sessionState)
@@ -53,27 +57,33 @@ namespace SilksongCoop.Mod.Services
         public bool TryParseSteamTarget(string? input, out ulong lobbyId) =>
             SteamP2PTransport.TryParseLobbyId(input, out lobbyId);
 
-        public SessionAttempt HostUdp(int port, IPAddress? advertisedAddress = null, bool requireRoomCode = false)
+        public SessionAttempt HostUdp(int port, IPAddress? advertisedAddress = null, bool requireRoomCode = false,
+            IPAddress? bindAddress = null)
         {
             var udp = _transports.UdpTransport;
             if (udp == null) return Reject("UDP transport not available.");
             if (port < 1 || port > 65535) return Reject("Invalid UDP port.");
-            if (advertisedAddress != null && advertisedAddress.AddressFamily != AddressFamily.InterNetwork)
-                return Reject("An IPv4 address is required.");
+            if (advertisedAddress != null &&
+                (advertisedAddress.AddressFamily != AddressFamily.InterNetwork || advertisedAddress.Equals(IPAddress.Any)))
+                return Reject("A concrete advertised IPv4 address is required.");
             if (requireRoomCode && advertisedAddress == null) return Reject("An advertised IPv4 address is required.");
-            if (!requireRoomCode && advertisedAddress != null && !IsPrivateOrLoopbackIpv4(advertisedAddress))
-                return Reject("Public UDP hosting requires a room code with a secret.");
+            bindAddress ??= advertisedAddress == null ? IPAddress.Loopback :
+                IsPrivateOrLoopbackIpv4(advertisedAddress) ? advertisedAddress : IPAddress.Any;
+            if (bindAddress.AddressFamily != AddressFamily.InterNetwork) return Reject("An IPv4 bind address is required.");
+            if (!requireRoomCode && (!IsPrivateOrLoopbackIpv4(bindAddress) ||
+                (advertisedAddress != null && !IsPrivateOrLoopbackIpv4(advertisedAddress))))
+                return Reject("Public or wildcard UDP hosting requires a room code with a secret.");
 
             string? code = requireRoomCode && advertisedAddress != null
                 ? RoomCodeCodec.EncodeWithSecret(advertisedAddress, port)
                 : null;
-            string displayAddress = code ?? (advertisedAddress != null ? $"{advertisedAddress}:{port}" : $"UDP:{port}");
+            string displayAddress = code ?? $"{advertisedAddress ?? bindAddress}:{port}";
             return Start(udp, displayAddress, SessionAttemptStage.Hosting, () =>
             {
                 udp.SetLocalPeerId(1, "Host");
                 udp.SetRoomCode(code);
                 udp.RequireRoomCode = requireRoomCode;
-                udp.StartHost(port);
+                udp.StartHost(port, bindAddress);
                 SessionState.SetHosting(udp.LocalPeerId, displayAddress);
             });
         }
@@ -94,7 +104,7 @@ namespace SilksongCoop.Mod.Services
         {
             var steam = _transports.SteamTransport;
             if (steam == null || !SteamP2PTransport.IsSteamAvailable) return Reject("Steam is offline.");
-            if (CurrentAttempt.Stage == SessionAttemptStage.CreatingLobby) return CurrentAttempt;
+            if (ActiveAttempt.Stage == SessionAttemptStage.CreatingLobby && !_pendingUdp.HasValue) return ActiveAttempt;
 
             return Start(steam, null, SessionAttemptStage.CreatingLobby, () =>
             {
@@ -111,16 +121,18 @@ namespace SilksongCoop.Mod.Services
 
         public bool CancelAttempt(long attemptId)
         {
-            if (attemptId != CurrentAttempt.Id) return false;
-            if (CurrentAttempt.Stage == SessionAttemptStage.ResolvingAddress)
+            var attempt = CurrentAttempt;
+            if (attemptId != attempt.Id) return false;
+            if (attempt.Stage == SessionAttemptStage.ResolvingAddress)
             {
+                _plugin.CancelReconnect();
                 AbandonResolution();
-                SetStage(SessionAttemptStage.Cancelled);
+                FinishResolution(new SessionAttempt(attempt.Id, SessionAttemptStage.Cancelled, attempt.Address));
                 return true;
             }
-            if (CurrentAttempt.Stage != SessionAttemptStage.CreatingLobby &&
-                CurrentAttempt.Stage != SessionAttemptStage.Connecting &&
-                CurrentAttempt.Stage != SessionAttemptStage.Synchronizing) return false;
+            if (ActiveAttempt.Stage != SessionAttemptStage.CreatingLobby &&
+                ActiveAttempt.Stage != SessionAttemptStage.Connecting &&
+                ActiveAttempt.Stage != SessionAttemptStage.Synchronizing) return false;
             Disconnect();
             return true;
         }
@@ -134,7 +146,7 @@ namespace SilksongCoop.Mod.Services
             var steam = _transports.SteamTransport;
             if (steam == null || !SteamP2PTransport.IsSteamAvailable) return Reject("Steam is offline.");
             string address = lobbyId.ToString(CultureInfo.InvariantCulture);
-            if (IsJoining(steam, address)) return CurrentAttempt;
+            if (!_pendingUdp.HasValue && IsJoining(steam, address)) return ActiveAttempt;
 
             return Start(steam, address, SessionAttemptStage.Connecting, () =>
             {
@@ -152,36 +164,42 @@ namespace SilksongCoop.Mod.Services
             if (_plugin.SessionBindingError is string bindingError) return Reject(bindingError);
             if (!TryParseUdpTarget(input, out var parsed, out var error)) return Reject(error!);
             var target = parsed!;
-            if (IsJoining(udp, target.ConnectionAddress)) return CurrentAttempt;
+            if (!reconnecting) _plugin.CancelReconnect();
+            if (_pendingUdp is { } existing && existing.Target.ConnectionAddress == target.ConnectionAddress)
+            {
+                _pendingUdp = (existing.Id, target, existing.Resolution, reconnecting);
+                return CurrentAttempt;
+            }
+            if (!_pendingUdp.HasValue && IsJoining(udp, target.ConnectionAddress)) return ActiveAttempt;
 
             AbandonResolution();
             long id = ++_nextId;
-            _pendingUdp = (id, target, _resolveUdp(target), reconnecting);
-            SetAttempt(new SessionAttempt(id, SessionAttemptStage.ResolvingAddress, target.ConnectionAddress));
-            AdvanceResolution();
-            return CurrentAttempt;
+            Task<IPEndPoint> resolution;
+            try { resolution = _resolveUdp(target); }
+            catch (Exception ex) { resolution = Task.FromException<IPEndPoint>(ex); }
+            _pendingUdp = (id, target, resolution, reconnecting);
+            var attempt = CurrentAttempt;
+            AttemptChanged?.Invoke(attempt);
+            return AdvanceResolution() ?? attempt;
         }
 
         private bool IsJoining(INetworkTransport transport, string address) =>
-            (ReferenceEquals(_attemptTransport, transport) || ReferenceEquals(_transports.UdpTransport, transport) && _pendingUdp.HasValue) &&
-            CurrentAttempt.Address == address &&
-            (CurrentAttempt.Stage == SessionAttemptStage.ResolvingAddress ||
-             CurrentAttempt.Stage == SessionAttemptStage.Connecting ||
-             CurrentAttempt.Stage == SessionAttemptStage.Synchronizing);
+            ReferenceEquals(_attemptTransport, transport) && ActiveAttempt.Address == address &&
+            ActiveAttempt.Stage is SessionAttemptStage.Connecting or SessionAttemptStage.Synchronizing;
 
         internal void Update()
         {
             AdvanceResolution();
             var active = _transports.ActiveTransport;
             if (active == null) return;
-            var stage = CurrentAttempt.Stage;
+            var stage = ActiveAttempt.Stage;
             if (ReferenceEquals(_attemptTransport, active))
             {
                 if (stage == SessionAttemptStage.Connecting || stage == SessionAttemptStage.Hosting)
                 {
                     if (SessionState.IsConnected) SetStage(SessionAttemptStage.Synchronizing);
                 }
-                if (CurrentAttempt.Stage == SessionAttemptStage.Synchronizing &&
+                if (ActiveAttempt.Stage == SessionAttemptStage.Synchronizing &&
                     SessionState.RemotePeerId is NetworkPeerId peer &&
                     _plugin.HandshakeCoordinator?.IsPeerReady(peer) == true)
                 {
@@ -190,20 +208,20 @@ namespace SilksongCoop.Mod.Services
             }
         }
 
-        private void AdvanceResolution()
+        private SessionAttempt? AdvanceResolution()
         {
-            if (!_pendingUdp.HasValue || !_pendingUdp.Value.Resolution.IsCompleted) return;
-            var pending = _pendingUdp.Value;
+            if (_pendingUdp is not { } pending || !pending.Resolution.IsCompleted) return null;
             _pendingUdp = null;
-            if (pending.Id != CurrentAttempt.Id) return;
 
             IPEndPoint endpoint;
             try { endpoint = pending.Resolution.GetAwaiter().GetResult(); }
             catch (Exception ex)
             {
-                SetStage(SessionAttemptStage.Failed, $"Failed to resolve UDP hostname: {ex.Message}");
+                var failed = new SessionAttempt(pending.Id, SessionAttemptStage.Failed,
+                    pending.Target.ConnectionAddress, $"Failed to resolve UDP hostname: {ex.Message}");
+                FinishResolution(failed);
                 if (pending.Reconnecting) _plugin.OnReconnectAttemptFailed();
-                return;
+                return failed;
             }
 
             var udp = _transports.UdpTransport!;
@@ -213,8 +231,21 @@ namespace SilksongCoop.Mod.Services
                 SessionState.SetConnecting(udp.LocalPeerId, pending.Target.ConnectionAddress);
                 udp.Connect(endpoint, pending.Target.RoomCode);
             }, pending.Reconnecting, pending.Id);
+            if (result.Id == 0)
+            {
+                result = new SessionAttempt(pending.Id, result.Stage, pending.Target.ConnectionAddress, result.Error);
+                FinishResolution(result);
+            }
             if (pending.Reconnecting && result.Stage == SessionAttemptStage.Failed)
                 _plugin.OnReconnectAttemptFailed();
+            return result;
+        }
+
+        private void FinishResolution(SessionAttempt result)
+        {
+            if (SessionState.Status == SessionStatus.Disconnected)
+                ActiveAttempt = result;
+            AttemptChanged?.Invoke(result);
         }
 
         private SessionAttempt Start(INetworkTransport transport, string? address, SessionAttemptStage stage,
@@ -223,7 +254,8 @@ namespace SilksongCoop.Mod.Services
             if (!_plugin.SaveBackupConfirmed) return Reject(Loc.T("Check your save backup in the co-op menu before connecting."));
             if (_plugin.SessionBindingError is string bindingError) return Reject(bindingError);
             AbandonResolution();
-            if (!reconnecting) _plugin.CancelReconnect();
+            if (!reconnecting && id == 0) _plugin.CancelReconnect();
+            _attemptTransport = null;
             CloseCurrent(DisconnectReason.GracefulDisconnect, respawnSpectator: false);
             _plugin.BeginSaveSharing();
             SelectTransport(transport);
@@ -245,22 +277,21 @@ namespace SilksongCoop.Mod.Services
         {
             if (!ReferenceEquals(transport, _transports.ActiveTransport) ||
                 !ReferenceEquals(transport, _attemptTransport) || generation != _steamLobbyGeneration ||
-                CurrentAttempt.Stage != SessionAttemptStage.CreatingLobby)
+                ActiveAttempt.Stage != SessionAttemptStage.CreatingLobby)
                 return;
 
             string address = lobbyId.ToString(CultureInfo.InvariantCulture);
             SessionState.SetHosting(transport.LocalPeerId, address);
             SessionState.SteamLobbyId = lobbyId;
-            SetAttempt(new SessionAttempt(CurrentAttempt.Id, SessionAttemptStage.Hosting, address));
+            SetAttempt(new SessionAttempt(ActiveAttempt.Id, SessionAttemptStage.Hosting, address));
             _eventBus.Publish(new SessionStartedEvent { IsHost = true, TransportType = "Steam" });
         }
 
         internal void OnTransportEnded(INetworkTransport transport, DisconnectReason reason, bool stillHosting)
         {
             if (!ReferenceEquals(transport, _attemptTransport) ||
-                CurrentAttempt.Stage == SessionAttemptStage.ResolvingAddress ||
-                CurrentAttempt.Stage == SessionAttemptStage.Failed ||
-                CurrentAttempt.Stage == SessionAttemptStage.Cancelled) return;
+                ActiveAttempt.Stage == SessionAttemptStage.Failed ||
+                ActiveAttempt.Stage == SessionAttemptStage.Cancelled) return;
 
             SetStage(stillHosting ? SessionAttemptStage.Hosting :
                 reason == DisconnectReason.GracefulDisconnect ? SessionAttemptStage.Cancelled : SessionAttemptStage.Failed,
@@ -272,12 +303,20 @@ namespace SilksongCoop.Mod.Services
 
         internal void Disconnect(DisconnectReason reason, bool respawnSpectator)
         {
+            var resolution = _pendingUdp.HasValue ? CurrentAttempt : (SessionAttempt?)null;
             AbandonResolution();
             if (reason is DisconnectReason.GracefulDisconnect or DisconnectReason.SaveSharingMismatch) _plugin.CancelReconnect();
+            _attemptTransport = null;
             CloseCurrent(reason, respawnSpectator);
-            if (CurrentAttempt.Stage != SessionAttemptStage.Idle &&
-                CurrentAttempt.Stage != SessionAttemptStage.Failed &&
-                CurrentAttempt.Stage != SessionAttemptStage.Cancelled)
+            if (resolution is { } pending)
+            {
+                FinishResolution(new SessionAttempt(pending.Id,
+                    reason == DisconnectReason.GracefulDisconnect ? SessionAttemptStage.Cancelled : SessionAttemptStage.Failed,
+                    pending.Address, reason == DisconnectReason.GracefulDisconnect ? null : DisconnectMessage(reason)));
+            }
+            else if (ActiveAttempt.Stage != SessionAttemptStage.Idle &&
+                ActiveAttempt.Stage != SessionAttemptStage.Failed &&
+                ActiveAttempt.Stage != SessionAttemptStage.Cancelled)
             {
                 SetStage(reason == DisconnectReason.GracefulDisconnect ? SessionAttemptStage.Cancelled : SessionAttemptStage.Failed,
                     reason == DisconnectReason.GracefulDisconnect ? null : DisconnectMessage(reason));
@@ -334,11 +373,11 @@ namespace SilksongCoop.Mod.Services
 
         private SessionAttempt Reject(string error) => new SessionAttempt(0, SessionAttemptStage.Failed, error: error);
         private void SetStage(SessionAttemptStage stage, string? error = null) =>
-            SetAttempt(new SessionAttempt(CurrentAttempt.Id, stage, CurrentAttempt.Address, error));
+            SetAttempt(new SessionAttempt(ActiveAttempt.Id, stage, ActiveAttempt.Address, error));
 
         private SessionAttempt SetAttempt(SessionAttempt attempt)
         {
-            CurrentAttempt = attempt;
+            ActiveAttempt = attempt;
             AttemptChanged?.Invoke(attempt);
             return attempt;
         }

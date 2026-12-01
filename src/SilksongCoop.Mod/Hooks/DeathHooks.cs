@@ -53,7 +53,11 @@ namespace SilksongCoop.Mod.Hooks
                     return false;
                 }
                 // A coordinator-triggered wipe enters the game's own bench reload.
-                if (coordinator.CurrentState == DeathState.TeamWipe) return true;
+                if (coordinator.CurrentState == DeathState.TeamWipe)
+                {
+                    plugin.ReviveCoordinator.ArmTeamWipeLatch();
+                    return true;
+                }
 
                 var hero = HeroController.instance;
                 Vector3 pos = (hero != null && hero.gameObject != null) ? hero.transform.position : Vector3.zero;
@@ -99,8 +103,12 @@ namespace SilksongCoop.Mod.Hooks
         public static void PostfixPlayerDead(GameManager __instance, bool __runOriginal, ref IEnumerator __result)
         {
             var plugin = SilksongCoopPlugin.Instance;
-            if (__runOriginal && plugin?.SessionState?.IsConnected == true && plugin.ReviveCoordinator != null)
+            if (plugin?.SessionState?.IsConnected != true || plugin.ReviveCoordinator == null) return;
+
+            if (__runOriginal)
                 __result = plugin.ReviveCoordinator.TrackBenchRespawn(__instance, __result);
+            else
+                plugin.ReviveCoordinator.ReleaseUnattachedBenchLatch();
         }
 
         /// <summary>

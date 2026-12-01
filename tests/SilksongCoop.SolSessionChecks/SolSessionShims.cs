@@ -39,7 +39,8 @@ namespace SilksongCoop.Mod
         public int CleanupCalls { get; private set; }
         public int ReconnectCancellations { get; private set; }
         public void CancelReconnect() => ReconnectCancellations++;
-        public void OnReconnectAttemptFailed() { }
+        public int ReconnectFailures { get; private set; }
+        public void OnReconnectAttemptFailed() => ReconnectFailures++;
         public void SetTransportReference(INetworkTransport transport) => Transport = transport;
         public void CleanupClosedSession(DisconnectReason reason, bool respawnSpectator)
         {

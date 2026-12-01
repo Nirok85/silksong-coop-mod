@@ -239,60 +239,7 @@ namespace SilksongCoop.Mod.UI
 
             if (isConnected || isHosting)
             {
-                GUILayout.Label(
-                    _sessionState != null && _sessionState.Role == SessionRole.Host
-                        ? Loc.T("YOUR SESSION")
-                        : Loc.T("SESSION"),
-                    _styleTitle ?? Skin.label);
-                GUILayout.Space(4);
-
-                // The room code is the only thing the partner needs on the UDP path;
-                // keep it in a large, one-click copy block instead of a small row.
-                if (!string.IsNullOrEmpty(_currentRoomCode))
-                {
-                    GUILayout.Label(Loc.T("SHARE THIS CODE"), _styleSubtitle ?? Skin.label);
-                    GUILayout.BeginVertical(Skin.box);
-                    GUILayout.Label($"<color=#D4A843><b>{_currentRoomCode}</b></color>");
-                    if (GUILayout.Button(Loc.T("COPY CODE"), GUILayout.Height(30)))
-                    {
-                        CopyToClipboard(_currentRoomCode);
-                    }
-                    GUILayout.EndVertical();
-                    GUILayout.Label($"<color=#ffaa44><i>{Loc.T("Share the room code (with secret): it authenticates the session. Direct IP:port has no shared-secret barrier and should only be used with trusted peers on a private network.")}</i></color>");
-                }
-
-                if (!string.IsNullOrEmpty(_currentHostAddress))
-                {
-                    GUILayout.BeginHorizontal();
-                    GUILayout.Label(Loc.T("<b>Address:</b>"), GUILayout.Width(70));
-                    GUILayout.Label($"<color=#D4A843><b>{_currentHostAddress}</b></color>");
-                    DrawCopyButton(_currentHostAddress, Loc.T("Copy"));
-                    GUILayout.EndHorizontal();
-                }
-
-                if (_sessionState != null && _sessionState.SteamLobbyId.HasValue)
-                {
-                    GUILayout.Space(4);
-                    GUILayout.BeginHorizontal();
-                    GUILayout.Label(Loc.T("<b>Steam Lobby:</b>"), GUILayout.Width(90));
-                    GUILayout.Label($"{_sessionState.SteamLobbyId.Value}");
-                    DrawCopyButton(_sessionState.SteamLobbyId.Value.ToString(), Loc.T("Copy"));
-                    GUILayout.EndHorizontal();
-                }
-
-                if (_steamTransport != null && _sessionState != null &&
-                    _sessionState.Role == SessionRole.Host && _sessionState.SteamLobbyId.HasValue)
-                {
-                    GUILayout.Space(8);
-                    if (GUILayout.Button(Loc.T("Invite Steam Friends..."), GUILayout.Height(30)))
-                    {
-                        _steamTransport.OpenInviteDialog();
-                        _toasts.ShowInfo(Loc.T("Steam invite dialog opened"));
-                    }
-                }
-
-                GUILayout.Space(8);
-                DrawDisconnectButton();
+                DrawHostingSessionDetails();
             }
             else
             {
@@ -456,10 +403,75 @@ namespace SilksongCoop.Mod.UI
             }
         }
 
+        private void DrawHostingSessionDetails()
+        {
+            GUILayout.Label(
+                _sessionState != null && _sessionState.Role == SessionRole.Host
+                    ? Loc.T("YOUR SESSION")
+                    : Loc.T("SESSION"),
+                _styleTitle ?? Skin.label);
+            GUILayout.Space(4);
+
+            // The room code is the only thing the partner needs on the UDP path;
+            // keep it in a large, one-click copy block instead of a small row.
+            if (!string.IsNullOrEmpty(_currentRoomCode))
+            {
+                GUILayout.Label(Loc.T("SHARE THIS CODE"), _styleSubtitle ?? Skin.label);
+                GUILayout.BeginVertical(Skin.box);
+                GUILayout.Label($"<color=#D4A843><b>{_currentRoomCode}</b></color>");
+                if (GUILayout.Button(Loc.T("COPY CODE"), GUILayout.Height(30)))
+                {
+                    CopyToClipboard(_currentRoomCode);
+                }
+                GUILayout.EndVertical();
+                GUILayout.Label($"<color=#ffaa44><i>{Loc.T("Share the room code (with secret): it authenticates the session. Direct IP:port has no shared-secret barrier and should only be used with trusted peers on a private network.")}</i></color>");
+            }
+
+            if (!string.IsNullOrEmpty(_currentHostAddress))
+            {
+                GUILayout.BeginHorizontal();
+                GUILayout.Label(Loc.T("<b>Address:</b>"), GUILayout.Width(70));
+                GUILayout.Label($"<color=#D4A843><b>{_currentHostAddress}</b></color>");
+                DrawCopyButton(_currentHostAddress, Loc.T("Copy"));
+                GUILayout.EndHorizontal();
+            }
+
+            if (_sessionState != null && _sessionState.SteamLobbyId.HasValue)
+            {
+                GUILayout.Space(4);
+                GUILayout.BeginHorizontal();
+                GUILayout.Label(Loc.T("<b>Steam Lobby:</b>"), GUILayout.Width(90));
+                GUILayout.Label($"{_sessionState.SteamLobbyId.Value}");
+                DrawCopyButton(_sessionState.SteamLobbyId.Value.ToString(), Loc.T("Copy"));
+                GUILayout.EndHorizontal();
+            }
+
+            if (_steamTransport != null && _sessionState != null &&
+                _sessionState.Role == SessionRole.Host && _sessionState.SteamLobbyId.HasValue)
+            {
+                GUILayout.Space(8);
+                if (GUILayout.Button(Loc.T("Invite Steam Friends..."), GUILayout.Height(30)))
+                {
+                    _steamTransport.OpenInviteDialog();
+                    _toasts.ShowInfo(Loc.T("Steam invite dialog opened"));
+                }
+            }
+
+            GUILayout.Space(8);
+            DrawDisconnectButton();
+        }
+
         // ─── STATUS TAB ───────────────────────────────────────────────────────
         private void DrawStatusTab()
         {
             bool isConnected = _sessionState != null && _sessionState.IsConnected;
+            bool isHosting = _sessionState != null && _sessionState.Status == SessionStatus.Hosting;
+
+            if (!isConnected && isHosting)
+            {
+                DrawHostingSessionDetails();
+                return;
+            }
 
             if (!isConnected)
             {
@@ -494,7 +506,7 @@ namespace SilksongCoop.Mod.UI
             // here makes "partner is invisible / hits do nothing" immediately diagnosable.
             var peerId = _sessionState.RemotePeerId;
             bool sameScene = peerId.HasValue &&
-                             SilksongCoopPlugin.Instance?.CloneSpawner?.IsRemoteInSameScene(peerId.Value) == true;
+                             SilksongCoopPlugin.Instance?.CloneSpawner?.IsRemotePeerInScene(peerId.Value) == true;
             GUILayout.Label(sameScene
                 ? Loc.T("<b>Partner scene:</b>  same room")
                 : Loc.T("<b>Partner scene:</b>  other room / loading"));

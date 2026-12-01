@@ -163,7 +163,15 @@ namespace SilksongCoop.Core.Networking
         public bool RequireRoomCode
         {
             get => _requireRoomCode;
-            set => _requireRoomCode = value;
+            set
+            {
+                lock (_lock)
+                {
+                    if (!value && IsWildcardHost)
+                        throw new InvalidOperationException("UDP wildcard hosting requires a room code secret.");
+                    _requireRoomCode = value;
+                }
+            }
         }
 
         // BUG-N1: sequence spaces are per (channel, delivery method). Unreliable and
@@ -189,14 +197,9 @@ namespace SilksongCoop.Core.Networking
         private const long ConnectionTimeoutMs = 10000;
         private const long HeartbeatTimeoutMs = 15000;
 
-        /// <summary>
-        /// BUG-P6: timeouts scale with the measured RTT so a WAN peer with a 300 ms ping
-        /// is not falsely declared dead (fixed 15 s was too short) and a LAN peer is not
-        /// kept waiting the full 15 s after a real outage (fixed was too long). Base values
-        /// are floors; the adaptive value is <c>max(base, rtt * 4 + margin)</c>.
-        /// </summary>
-        private long AdaptiveConnectionTimeoutMs => Math.Max(ConnectionTimeoutMs, (long)_rttMs * 4 + 5000);
-        private long AdaptiveHeartbeatTimeoutMs => Math.Max(HeartbeatTimeoutMs, (long)_rttMs * 4 + 5000);
+        // Connection setup has no RTT sample. Accepted RTT samples below 2 s
+        // cannot extend the 15 s heartbeat deadline (4 × RTT + 5 s < 13 s).
+
 
         // BUG-02/BUG-03: transport events are enqueued under _lock and drained after the
         // lock is released, because handler callbacks re-enter the transport
@@ -398,8 +401,16 @@ namespace SilksongCoop.Core.Networking
         /// </summary>
         public void SetRoomCode(string? roomCode)
         {
-            _roomCode = roomCode;
+            lock (_lock)
+            {
+                if (IsWildcardHost && !RoomCodeCodec.HasSecret(roomCode))
+                    throw new InvalidOperationException("UDP wildcard hosting requires a room code secret.");
+                _roomCode = roomCode;
+            }
         }
+
+        private bool IsWildcardHost =>
+            IsHost && _socket?.LocalEndPoint is IPEndPoint endpoint && endpoint.Address.Equals(IPAddress.Any);
 
         private void ResetSessionState()
         {
@@ -443,14 +454,23 @@ namespace SilksongCoop.Core.Networking
             _authenticator.Reset();
         }
 
+        public void StartHost(int port = 7777) => StartHost(port, IPAddress.Loopback);
+
         /// <summary>
         /// Starts hosting a game session on the specified port.
         /// </summary>
         /// <param name="port">The UDP port to bind to.</param>
-        public void StartHost(int port = 7777)
+        /// <param name="bindAddress">The IPv4 interface to listen on.</param>
+        public void StartHost(int port, IPAddress bindAddress)
         {
+            if (bindAddress.AddressFamily != AddressFamily.InterNetwork)
+                throw new ArgumentException("An IPv4 bind address is required.", nameof(bindAddress));
+
             lock (_lock)
             {
+                if (bindAddress.Equals(IPAddress.Any) && (!RequireRoomCode || !RoomCodeCodec.HasSecret(_roomCode)))
+                    throw new InvalidOperationException("UDP wildcard hosting requires a room code secret.");
+
                 CloseSocket();
                 ResetSessionState();
 
@@ -475,7 +495,7 @@ namespace SilksongCoop.Core.Networking
                         CoopLog.Warn($"Failed to set SIO_UDP_CONNRESET: {ex.Message}");
                     }
 
-                    socket.Bind(new IPEndPoint(IPAddress.Any, port));
+                    socket.Bind(new IPEndPoint(bindAddress, port));
                     _boundPort = ((IPEndPoint)socket.LocalEndPoint!).Port;
                     _socket = socket;
                     _remoteEndPoint = null;
@@ -621,7 +641,7 @@ namespace SilksongCoop.Core.Networking
         /// closed the socket — the host stopped listening, so the client's advertised
         /// auto-reconnect could never complete after a transient outage.
         /// </summary>
-        private void DropPeerForTimeout(DisconnectReason reason)
+        private void DropPeerWhileHosting(DisconnectReason reason)
         {
             lock (_lock)
             {

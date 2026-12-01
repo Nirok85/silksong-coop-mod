@@ -133,5 +133,30 @@ namespace SilksongCoop.Tests
             Assert.True(ledger.TryRecord(1, 2, 1, 80, 10, 1, out int total));
             Assert.Equal(int.MaxValue, total);
         }
+
+        [Fact]
+        public void RemoveSenderAndGenerationAdvanceAllowCleanReconnectFromSequenceOne()
+        {
+            var ledger = new DeferredEnemyDamageLedger();
+            Assert.True(ledger.TryRecord(101, 2, 1, 5, 90, 15, 0, out int gen1Damage));
+            Assert.Equal(15, gen1Damage);
+            Assert.False(ledger.TryObserve(2, 1, 5));
+
+            ledger.RemoveSender(2);
+            Assert.Equal(0, ledger.SenderCount);
+
+            // Reconnect bumps sender generation to 2 and resets hit sequences to 1.
+            Assert.True(ledger.TryRecord(101, 2, 2, 1, 85, 5, 10, out int gen2Damage));
+            Assert.Equal(5, gen2Damage);
+
+            // A generation change without a leave event replaces the sender's old proof.
+            Assert.True(ledger.TryRecord(101, 2, 3, 1, 85, 7, 11, out int gen3Damage));
+            Assert.Equal(7, gen3Damage);
+            Assert.Equal(7, ledger.GetDamage(101, 11));
+
+            // An event from an earlier generation must be rejected.
+            Assert.False(ledger.TryObserve(2, 1, 99));
+            Assert.False(ledger.TryRecord(101, 2, 1, 99, 10, 50, 20, out _));
+        }
     }
 }

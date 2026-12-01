@@ -193,16 +193,19 @@ namespace SilksongCoop.Mod
                     // code hidden: the host is still listening and must be able to share the
                     // same code again. A deliberate Disconnect() reports GracefulDisconnect
                     // and must not re-enter the hosting state.
-                    bool stillHosting = wasHost && (reason == DisconnectReason.Timeout ||
-                                                   reason == DisconnectReason.PeerDisconnected);
+                    bool stillHosting = wasHost && reason is DisconnectReason.Timeout or
+                        DisconnectReason.PeerDisconnected or DisconnectReason.ReliableQueueExhausted;
                     if (stillHosting)
                     {
                         SessionState.SetHosting(transport.LocalPeerId, hostRoomCode ?? string.Empty);
                         if (transport is SteamP2PTransport steam && steam.CurrentLobbyId.m_SteamID != 0)
                             SessionState.SteamLobbyId = steam.CurrentLobbyId.m_SteamID;
-                        MenuUI?.SetStatusMessage(reason == DisconnectReason.Timeout
-                            ? Loc.T("Partner timed out — still hosting. Share the same room code to reconnect.")
-                            : Loc.T("Partner left — still hosting. Share the same room code to reconnect."));
+                        MenuUI?.SetStatusMessage(reason switch
+                        {
+                            DisconnectReason.Timeout => Loc.T("Partner timed out — still hosting. Share the same room code to reconnect."),
+                            DisconnectReason.ReliableQueueExhausted => Loc.T("UDP reliable queue exhausted — still hosting."),
+                            _ => Loc.T("Partner left — still hosting. Share the same room code to reconnect.")
+                        });
                     }
                     else if (wasHost && reason == DisconnectReason.VersionMismatch)
                     {
@@ -214,8 +217,9 @@ namespace SilksongCoop.Mod
                     // Schedule auto-reconnect on unexpected disconnect
                     bool autoReconnect = AutoReconnectConfig?.Value ?? true;
                     int maxAttempts = Math.Clamp(MaxReconnectAttemptsConfig?.Value ?? 5, 1, 10);
-                    bool creatingLobby = _sessionService?.CurrentAttempt.Stage == SessionAttemptStage.CreatingLobby;
-                    if (autoReconnect && !wasHost && !creatingLobby && !string.IsNullOrEmpty(reconnectTarget) &&
+                    bool creatingLobby = _sessionService?.ActiveAttempt.Stage == SessionAttemptStage.CreatingLobby;
+                    if (autoReconnect && !wasHost && !creatingLobby && _sessionService?.HasManualUdpResolution != true &&
+                        !string.IsNullOrEmpty(reconnectTarget) &&
                         reason != DisconnectReason.GracefulDisconnect && reason != DisconnectReason.PeerDisconnected &&
                         reason != DisconnectReason.None && reason != DisconnectReason.VersionMismatch &&
                         reason != DisconnectReason.SaveSharingMismatch)

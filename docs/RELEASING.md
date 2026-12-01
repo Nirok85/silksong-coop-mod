@@ -89,9 +89,9 @@ pwsh ./scripts/preflight-release.ps1 -ManagedDir '<managed-dir>'
 Run full preflight from the clean release commit. It builds Release with
 warnings treated as errors, runs xUnit and the four console checks, validates
 game bindings against the installed assemblies and checks DLL versions.
-Hosted CI runs the headless tests and network smoke. The protected Mod job compiles against installed game DLLs and runs full preflight. The **Mod build status** job marks a stable tag as failed if the game-backed job is skipped or fails. A queued or cancelled run cannot authorize publication. Configure the [Silksong runner](ci-mod-job.md) before tagging a stable release.
+Hosted CI runs the headless tests and network smoke. The protected Mod job compiles against installed game DLLs and runs full preflight. The **Mod build status** job marks a release tag as failed if the game-backed job is skipped or fails. A queued or cancelled run cannot authorize publication. Configure the [Silksong runner](ci-mod-job.md) before tagging a release.
 
-Enable `require_mod` when dispatching CI on protected `master` to demand the Mod build on that run. Live tests use the exact stable archives from tag CI.
+Enable `require_mod` when dispatching CI on protected `master` to demand the Mod build on that run. Live tests use the exact archives from tag CI.
 
 If the protocol changed, say so explicitly in the release notes — mixed
 versions refuse to connect, so both players must update.
@@ -149,7 +149,7 @@ pwsh ./scripts/verify-artifacts.ps1 -Version X.Y.Z
 
 The packager validates its staged ZIPs before copying them to the output
 directory. The standalone verifier checks SHA-256, exact file layouts,
-AssemblyVersion, FileVersion and the compiled PluginVersion. Stable tag CI passes
+AssemblyVersion, FileVersion and the compiled PluginVersion. Stable and beta tag CI pass
 `-ExpectedCommit` to match both DLLs to the tag SHA. It matches each
 portable PDB to its DLL by debug identity and validates mapped source paths.
 A synthetic configuration must keep its hash after unpacking each archive.
@@ -168,7 +168,9 @@ git push origin master
 git push origin vX.Y.Z
 ```
 
-Wait for the required `Build and Test` workflow on the stable tag. Its protected Mod job publishes the verified archives and `build-evidence.json` as the `silksong-stable` workflow artifact.
+Wait for the required `Build and Test` workflow on the release tag. The protected Mod job uploads the three ZIPs, SHA-256 manifest, `binding-report.txt` and `build-evidence.json` as `silksong-stable` for `vX.Y.Z` or `silksong-beta` for `vX.Y.Z-beta.N`. Protect both tag patterns and allow both in the `silksong-mod-build` environment.
+
+Archive names use the full tag. For `vX.Y.Z-beta.N`, the ZIPs are `SilksongCoop_vX.Y.Z-beta.N.zip`, `SilksongCoop_vX.Y.Z-beta.N_plugin-only.zip` and `SilksongCoop_vX.Y.Z-beta.N_Thunderstore.zip`. The checksum manifest is `SilksongCoop_vX.Y.Z-beta.N_SHA256SUMS.txt`. Assembly, plugin and Thunderstore manifest versions use the numeric `X.Y.Z`. Pass `-Tag vX.Y.Z-beta.N` to `package-release.ps1` for a local build with the same names.
 
 ## 5. Verify the live scenarios and publish
 
@@ -187,7 +189,7 @@ gh workflow run publish-stable.yml --ref master \
   -f tag=vX.Y.Z -f build_run=RUN_ID -F live_evidence=@dist/live-verification.json
 ```
 
-For verification without publication, use Python 3.11 or newer, PowerShell and an authenticated GitHub CLI with read access. Check out the stable source version and supply its generated release notes.
+For verification without publication, use Python 3.11 or newer, PowerShell and an authenticated GitHub CLI with read access. Generate release notes from the tagged changelog and supply them to the verifier.
 
 ```bash
 pwsh ./scripts/release-notes.ps1 -Version X.Y.Z -OutputPath dist/X.Y.Z/release-notes.md
@@ -195,7 +197,18 @@ python3 scripts/publish-stable.py vX.Y.Z --run RUN_ID --smoke dist/live-verifica
   --notes dist/X.Y.Z/release-notes.md
 ```
 
-Beta releases use a tag such as `vX.Y.Z-beta.1` and `gh release create --verify-tag --prerelease --latest=false`. Generate notes from the exact beta changelog heading, for example `-Version X.Y.Z-beta.1`. Record the commit, protocol, hashes and pending live checks. Use the same numeric version `X.Y.Z` in plugin metadata and the ZIP names.
+For a beta, download the archives and evidence from the successful CI run for the exact tag. Use the same live matrix and record each UTC test time after CI packaging.
+
+```bash
+gh run download RUN_ID --name silksong-beta --dir dist/beta-candidate
+python3 scripts/verify-live-evidence.py --allow-prerelease \
+  --live-json dist/live-verification.json \
+  --build-evidence dist/beta-candidate/build-evidence.json \
+  --binding-report dist/beta-candidate/binding-report.txt \
+  --dist-dir dist/beta-candidate
+```
+
+Generate notes from the exact beta changelog heading with `-Version X.Y.Z-beta.N`. Publish the verified CI archives with `gh release create --verify-tag --prerelease --latest=false` and include the checksum manifest and evidence. Record the commit and protocol in the release notes.
 
 ## 6. Post-release checks
 

@@ -161,8 +161,9 @@ namespace SilksongCoop.Mod.Services
                 return;
             }
 
+            var previous = _lastSnapshot;
             _lastSnapshot = current;
-            SendChanges(changes);
+            SendChanges(FilterMonotonicChanges(previous, changes));
         }
 
         /// <summary>
@@ -261,8 +262,9 @@ namespace SilksongCoop.Mod.Services
             }
 
             var changes = QuestFlagDiff.Compute(_lastSnapshot, current);
+            var previous = _lastSnapshot;
             _lastSnapshot = current;
-            SendChanges(changes);
+            SendChanges(FilterMonotonicChanges(previous, changes));
         }
 
         private void TrackReliableDrops()
@@ -321,8 +323,9 @@ namespace SilksongCoop.Mod.Services
             if (_reconcileAfterDisconnect)
             {
                 var current = Capture();
-                foreach (var change in QuestFlagDiff.Compute(_lastSnapshot, current))
-                    _authoredChanges[change.Key] = change.Value;
+                var diff = FilterMonotonicChanges(_lastSnapshot, QuestFlagDiff.Compute(_lastSnapshot, current));
+                foreach (var change in diff)
+                    MergeAuthoredChange(change.Key, change.Value);
                 _lastSnapshot = current;
                 _reconcileAfterDisconnect = false;
             }
@@ -431,7 +434,7 @@ namespace SilksongCoop.Mod.Services
                                 _lastSnapshot?.SetBool(entry.Key, false);
                             }
                             if (entry.BoolValue)
-                                _authoredChanges[entry.Key] = QuestFlagValue.FromBool(true);
+                                MergeAuthoredChange(entry.Key, QuestFlagValue.FromBool(true));
                         }
                         else if (entry.Kind == QuestFlagKind.Int &&
                                  _intFields.TryGetValue(entry.Key, out var intAccessor))
@@ -457,9 +460,7 @@ namespace SilksongCoop.Mod.Services
                             }
                             // Keep guest progress for late joins even when the host save
                             // already has a higher stage. An older packet cannot lower the journal.
-                            if (!_authoredChanges.TryGetValue(entry.Key, out var recorded) ||
-                                entry.IntValue > recorded.IntValue)
-                                _authoredChanges[entry.Key] = QuestFlagValue.FromInt(entry.IntValue);
+                            MergeAuthoredChange(entry.Key, QuestFlagValue.FromInt(entry.IntValue));
                         }
                     }
                 }
@@ -507,7 +508,7 @@ namespace SilksongCoop.Mod.Services
                 }
 
                 _lastSnapshot = after;
-                SendChanges(changes);
+                SendChanges(FilterMonotonicChanges(before, changes));
             }
             finally
             {
@@ -540,14 +541,13 @@ namespace SilksongCoop.Mod.Services
             if (changes.Count == 0 || !CanSync) return;
 
             var transport = _plugin.ActiveTransport!;
-            foreach (var change in changes)
-                _authoredChanges[change.Key] = change.Value;
             var entries = new List<QuestFlagEntry>(Math.Min(changes.Count, QuestStatePacket.MaxEntries));
             int encodedSize = QuestStatePacket.EncodedOverhead;
 
             for (int i = 0; i < changes.Count; i++)
             {
                 var change = changes[i];
+                if (!MergeAuthoredChange(change.Key, change.Value)) continue;
                 int entrySize = GetQuestEntrySize(change.Key, change.Value.Kind);
                 if (entrySize == 0) continue;
 
@@ -567,6 +567,63 @@ namespace SilksongCoop.Mod.Services
 
             if (entries.Count > 0)
                 SendBatch(transport, entries, null);
+        }
+
+        private bool MergeAuthoredChange(string key, QuestFlagValue value)
+        {
+            if (value.Kind == QuestFlagKind.Bool)
+            {
+                if (!value.BoolValue) return false;
+                if (_authoredChanges.TryGetValue(key, out var existing) &&
+                    existing.Kind == QuestFlagKind.Bool && existing.BoolValue)
+                {
+                    return false;
+                }
+                _authoredChanges[key] = QuestFlagValue.FromBool(true);
+                return true;
+            }
+
+            if (value.Kind == QuestFlagKind.Int)
+            {
+                if (_authoredChanges.TryGetValue(key, out var existing) &&
+                    existing.Kind == QuestFlagKind.Int &&
+                    value.IntValue <= existing.IntValue)
+                {
+                    return false;
+                }
+                _authoredChanges[key] = QuestFlagValue.FromInt(value.IntValue);
+                return true;
+            }
+
+            return false;
+        }
+
+        private static List<QuestFlagChange> FilterMonotonicChanges(
+            QuestFlagSnapshot before,
+            List<QuestFlagChange> changes)
+        {
+            if (changes.Count == 0) return changes;
+
+            var filtered = new List<QuestFlagChange>(changes.Count);
+            for (int i = 0; i < changes.Count; i++)
+            {
+                var change = changes[i];
+                if (change.Value.Kind == QuestFlagKind.Bool)
+                {
+                    if (change.Value.BoolValue)
+                        filtered.Add(change);
+                }
+                else if (change.Value.Kind == QuestFlagKind.Int)
+                {
+                    if (!before.TryGet(change.Key, out var previous) ||
+                        previous.Kind != QuestFlagKind.Int ||
+                        change.Value.IntValue > previous.IntValue)
+                    {
+                        filtered.Add(change);
+                    }
+                }
+            }
+            return filtered;
         }
 
         private static int GetQuestEntrySize(string key, QuestFlagKind kind)
@@ -604,7 +661,7 @@ namespace SilksongCoop.Mod.Services
                 // Authored changes are replayed during peer catch-up, so a refusal only
                 // delays the flags — surface it instead of dropping silently.
                 return PacketSender.SendTo(transport, target.Value, packet, DeliveryMethod.ReliableOrdered,
-                    NetworkChannels.World, QuestStatePacket.MaxEncodedBytes, logContext: "[QuestSync]", diagnostics: null);
+                    NetworkChannels.World, QuestStatePacket.MaxEncodedBytes, logContext: "[QuestSync]", diagnostics: _plugin.MenuUI?.Diagnostics);
             }
             var peers = _plugin.SessionState?.RemotePeerIds;
             if (peers == null) return false;
@@ -615,7 +672,7 @@ namespace SilksongCoop.Mod.Services
                 // Initial catch-up will replay the journal to matching peers.
                 if (!_canShare(peer)) continue;
                 if (PacketSender.SendTo(transport, peer, packet, DeliveryMethod.ReliableOrdered,
-                        NetworkChannels.World, QuestStatePacket.MaxEncodedBytes, diagnostics: null, logContext: "[QuestSync]"))
+                        NetworkChannels.World, QuestStatePacket.MaxEncodedBytes, diagnostics: _plugin.MenuUI?.Diagnostics, logContext: "[QuestSync]"))
                     continue;
 
                 accepted = false;

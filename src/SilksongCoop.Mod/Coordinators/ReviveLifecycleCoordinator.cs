@@ -39,6 +39,7 @@ namespace SilksongCoop.Mod.Coordinators
         private int _teamWipeInProgress;
         private bool _insidePlayerDeadHook;
         private bool _spectatorCameraFollow = true;
+        private const float BenchControlReturnTimeoutSeconds = 20f;
 
         public SpectatorState Spectator => _spectator;
         public bool IsTeamWipeInProgress => Volatile.Read(ref _teamWipeInProgress) != 0;
@@ -147,14 +148,23 @@ namespace SilksongCoop.Mod.Coordinators
                 var session = _sessionService.SessionState;
                 var remotePeers = session?.RemotePeerIds;
 
-                // If spectating, tether the camera to a living partner. The
-                // coordinator prefers a living peer's position when several exist.
+                // If spectating, tether the camera only to a living same-scene partner with
+                // a confirmed fresh transform, avoiding camera jumps to stale coordinates or other rooms.
                 if (_deathCoordinator != null &&
                     _deathCoordinator.CurrentState == DeathState.Spectating &&
                     _spectatorCameraFollow &&
-                    remotePeers != null && remotePeers.Count > 0)
+                    remotePeers != null && remotePeers.Count > 0 &&
+                    _deathCoordinator.TryGetSpectatorCameraTarget(out var targetPeer, out float targetX, out float targetY))
                 {
-                    var (targetX, targetY) = _deathCoordinator.LastPartnerPosition;
+                    var cloneSpawner = _cloneSpawnerProvider();
+                    if (cloneSpawner != null &&
+                        (!cloneSpawner.IsRemoteInSameScene(targetPeer) ||
+                         !cloneSpawner.TryGetRemotePosition(targetPeer, out targetX, out targetY) ||
+                         !float.IsFinite(targetX) || !float.IsFinite(targetY)))
+                    {
+                        return;
+                    }
+
                     var camTarget = GameManager.instance?.cameraCtrl?.camTarget;
                     if (camTarget != null)
                     {
@@ -172,6 +182,19 @@ namespace SilksongCoop.Mod.Coordinators
         private void ResetTeamWipeLatch()
         {
             Interlocked.Exchange(ref _teamWipeInProgress, 0);
+        }
+
+        internal void ArmTeamWipeLatch()
+        {
+            Interlocked.CompareExchange(ref _teamWipeInProgress, 1, 0);
+        }
+
+        internal void ReleaseUnattachedBenchLatch()
+        {
+            if (!_benchRoutineAttached)
+            {
+                ResetTeamWipeLatch();
+            }
         }
 
         public void BeginPlayerDeadHook()
@@ -434,6 +457,10 @@ namespace SilksongCoop.Mod.Coordinators
                     if (!_insidePlayerDeadHook)
                     {
                         gm.StartCoroutine(gm.PlayerDead(1.5f));
+                        if (!HasBenchRespawnRoutine && IsTeamWipeInProgress)
+                        {
+                            ResetTeamWipeLatch();
+                        }
                     }
                 }
                 else
@@ -464,34 +491,66 @@ namespace SilksongCoop.Mod.Coordinators
 
         private IEnumerator RunBenchRespawn(GameManager gm, IEnumerator original, int generation, bool syncSession)
         {
+            bool completed = false;
             try
             {
-                while (generation == _recoveryGeneration && original.MoveNext())
-                    yield return original.Current;
+                try
+                {
+                    while (generation == _recoveryGeneration && original.MoveNext())
+                        yield return original.Current;
+                }
+                finally
+                {
+                    (original as IDisposable)?.Dispose();
+                }
+
+                if (generation != _recoveryGeneration) yield break;
+                if (!syncSession)
+                {
+                    _offlineBenchPending = false;
+                    completed = true;
+                    yield break;
+                }
+
+                // ReadyForRespawn starts the load. Wait for the game to restore the new
+                // hero before publishing alive, including a reload of the same room.
+                yield return null;
+                float controlWaitElapsed = 0f;
+                while (generation == _recoveryGeneration && gm != null &&
+                    (gm.IsInSceneTransition || gm.RespawningHero || HeroController.instance?.CanInput() != true))
+                {
+                    float dt = Time.unscaledDeltaTime;
+                    controlWaitElapsed += dt > 0f ? dt : (1f / 60f);
+                    if (controlWaitElapsed >= BenchControlReturnTimeoutSeconds)
+                    {
+                        SilksongCoopPlugin.LogWarn("[ReviveCoordinator] Timed out waiting for hero control after bench respawn; releasing revive latch without marking hero alive.");
+                        yield break;
+                    }
+                    yield return null;
+                }
+
+                if (generation == _recoveryGeneration && gm != null && _sessionService.SessionState.IsConnected &&
+                    !gm.IsInSceneTransition && !gm.RespawningHero && HeroController.instance?.CanInput() == true)
+                {
+                    completed = true;
+                    OnBenchRespawnCompleted();
+                }
             }
             finally
             {
-                (original as IDisposable)?.Dispose();
+                if (!completed && generation == _recoveryGeneration)
+                {
+                    if (syncSession)
+                    {
+                        ResetTeamWipeLatch();
+                        _benchRoutineAttached = false;
+                    }
+                    else
+                    {
+                        _offlineBenchPending = false;
+                    }
+                }
             }
-
-            if (generation != _recoveryGeneration) yield break;
-            if (!syncSession)
-            {
-                _offlineBenchPending = false;
-                yield break;
-            }
-
-            // ReadyForRespawn starts the load. Wait for the game to restore the new
-            // hero before publishing alive, including a reload of the same room.
-            yield return null;
-            while (generation == _recoveryGeneration && gm != null &&
-                (gm.IsInSceneTransition || gm.RespawningHero || HeroController.instance?.CanInput() != true))
-            {
-                yield return null;
-            }
-
-            if (generation == _recoveryGeneration && gm != null && _sessionService.SessionState.IsConnected)
-                OnBenchRespawnCompleted();
         }
 
         private void OnBenchRespawnCompleted()

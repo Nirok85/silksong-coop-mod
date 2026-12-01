@@ -46,6 +46,7 @@ namespace SilksongCoop.Core.State
             public bool Alive;
             public float X;
             public float Y;
+            public bool HasFreshPosition;
         }
 
         private readonly Dictionary<NetworkPeerId, PartnerState> _partners =
@@ -331,6 +332,7 @@ namespace SilksongCoop.Core.State
                         partner.Alive = false;
                         partner.X = partnerDeathX;
                         partner.Y = partnerDeathY;
+                        partner.HasFreshPosition = false;
                     }
 
                     enterWipe = _currentState == DeathState.Spectating ||
@@ -369,6 +371,7 @@ namespace SilksongCoop.Core.State
                     partner.Alive = false;
                     partner.X = x;
                     partner.Y = y;
+                    partner.HasFreshPosition = false;
 
                     _isPartnerAlive = AnyPartnerAliveLocked();
                     if (!_isPartnerAlive && _currentState == DeathState.TeamWipe)
@@ -481,6 +484,8 @@ namespace SilksongCoop.Core.State
                 else
                 {
                     _sameScenePeers.Remove(peer);
+                    if (_partners.TryGetValue(peer, out var partner))
+                        partner.HasFreshPosition = false;
                 }
             }
         }
@@ -558,10 +563,18 @@ namespace SilksongCoop.Core.State
         {
             lock (_lock)
             {
+                if (!float.IsFinite(x) || !float.IsFinite(y))
+                {
+                    if (_partners.TryGetValue(peer, out var invalidPartner))
+                        invalidPartner.HasFreshPosition = false;
+                    return;
+                }
+
                 if (_partners.TryGetValue(peer, out var partner))
                 {
                     partner.X = x;
                     partner.Y = y;
+                    partner.HasFreshPosition = true;
                 }
                 else if (_partners.Count == 0)
                 {
@@ -569,6 +582,50 @@ namespace SilksongCoop.Core.State
                     _lastPartnerPosition = (x, y);
                 }
             }
+        }
+
+        /// <summary>
+        /// Selects the nearest living partner in the local scene whose live transform has
+        /// been observed in this scene, for spectator camera tracking.
+        /// </summary>
+        public bool TryGetSpectatorCameraTarget(out NetworkPeerId peer, out float x, out float y)
+        {
+            lock (_lock)
+            {
+                PartnerState? best = null;
+                NetworkPeerId bestPeer = default;
+                float bestDistanceSq = float.MaxValue;
+
+                foreach (var pair in _partners)
+                {
+                    var partner = pair.Value;
+                    if (!partner.Alive || !partner.HasFreshPosition || !_sameScenePeers.Contains(pair.Key))
+                        continue;
+
+                    float dx = partner.X - _localDeathPosition.X;
+                    float dy = partner.Y - _localDeathPosition.Y;
+                    float distanceSq = dx * dx + dy * dy;
+                    if (best == null || distanceSq < bestDistanceSq)
+                    {
+                        best = partner;
+                        bestPeer = pair.Key;
+                        bestDistanceSq = distanceSq;
+                    }
+                }
+
+                if (best != null)
+                {
+                    peer = bestPeer;
+                    x = best.X;
+                    y = best.Y;
+                    return true;
+                }
+            }
+
+            peer = default;
+            x = 0f;
+            y = 0f;
+            return false;
         }
 
         private PartnerState GetOrCreatePartnerLocked(NetworkPeerId peer)

@@ -3,30 +3,19 @@
 
 import argparse
 import base64
-from datetime import datetime, timezone
+from datetime import datetime
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
 REPOSITORY = "Nirok85/silksong-coop-mod"
 ROOT = Path(__file__).resolve().parents[1]
 PUBLISH_WORKFLOW = f"{REPOSITORY}/.github/workflows/publish-stable.yml@refs/heads/master"
-REQUIRED_CHECKS = (
-    "steam_p2p",
-    "udp_lan_or_vpn",
-    "reconnect",
-    "scene_change",
-    "death_revive",
-    "pickup_during_join",
-    "save_before_after",
-    "save_sharing_permissions",
-    "windows_full_install",
-    "plugin_only_upgrade",
-)
 
 
 def gh(*args: str) -> str:
@@ -73,9 +62,13 @@ def verify_jobs(run: dict) -> None:
     require(len(game_jobs) == 1 and game_jobs[0].get("conclusion") == "success" and
             "silksong" in game_jobs[0].get("labels", []), "The protected game-backed Mod job must pass.")
     steps = {step["name"]: step["conclusion"] for step in game_jobs[0]["steps"]}
-    for name in ("Run full release preflight against game assemblies", "Package stable tag and record verification",
-                 "Upload stable archives and build evidence"):
-        require(steps.get(name) == "success", f"The Mod job must pass: {name}.")
+    preflight = "Run full release preflight against game assemblies"
+    require(steps.get(preflight) == "success", f"The Mod job must pass: {preflight}.")
+    require(any(
+        steps.get(f"Package {label} tag and record verification") == "success" and
+        steps.get(f"Upload {label} archives and build evidence") == "success"
+        for label in ("release", "stable")
+    ), "The Mod job must package the tag and upload the release archives and build evidence.")
 
 
 def parse_time(value: str) -> datetime:
@@ -96,7 +89,7 @@ def verify_notes(notes: Path, version: str, commit: str, directory: Path) -> Non
             "Release notes must match the stable entry in the tagged CHANGELOG.md.")
 
 
-def verify_assets(directory: Path, tag: str, commit: str, run: dict) -> tuple[dict, list[Path]]:
+def verify_assets(directory: Path, tag: str, commit: str, run: dict) -> list[Path]:
     build = read_object(directory / "build-evidence.json")
     require(build.get("tag") == tag and build.get("commit") == commit, "Build evidence must match the stable tag.")
     require(build.get("run_id") == run["id"] and build.get("run_attempt") == run["run_attempt"],
@@ -116,11 +109,11 @@ def verify_assets(directory: Path, tag: str, commit: str, run: dict) -> tuple[di
     base = f"SilksongCoop_{tag}"
     archive_names = {f"{base}{suffix}.zip" for suffix in ("", "_plugin-only", "_Thunderstore")}
     sums = directory / f"{base}_SHA256SUMS.txt"
-    expected_files = archive_names | {sums.name, "build-evidence.json"}
-    optional_files = {"binding-report.txt"}
+    expected_files = archive_names | {sums.name, "build-evidence.json", "binding-report.txt"}
+    require((directory / "binding-report.txt").is_file(), "CI artifact must contain binding-report.txt.")
     actual_files = {path.name for path in directory.iterdir()}
-    require(expected_files <= actual_files <= (expected_files | optional_files) and
-            all(path.is_file() for path in directory.iterdir()), "CI artifact must contain only the expected files.")
+    require(actual_files == expected_files and all(path.is_file() for path in directory.iterdir()),
+            "CI artifact must contain exactly the expected files.")
     require(sha256(sums) == build.get("manifest_sha256"), "The checksum manifest differs from the CI evidence.")
     hashes = {}
     for line in sums.read_text(encoding="utf-8-sig").splitlines():
@@ -138,26 +131,7 @@ def verify_assets(directory: Path, tag: str, commit: str, run: dict) -> tuple[di
         require(sha256(archive) == hashes[archive.name], f"SHA-256 mismatch for {archive.name}.")
     subprocess.run(["pwsh", "-NoProfile", "-File", str(ROOT / "scripts/verify-artifacts.ps1"),
                     "-Version", tag[1:], "-Directory", str(directory), "-ExpectedCommit", commit], check=True)
-    return build, [*archives, sums]
-
-
-def verify_smoke(smoke: dict, build: dict) -> None:
-    for key in ("tag", "commit", "game_build", "manifest_sha256", "run_id", "run_attempt"):
-        require(smoke.get(key) == build[key], f"Live verification must match CI {key}.")
-    checks = smoke.get("checks")
-    require(isinstance(checks, dict) and set(checks) == set(REQUIRED_CHECKS),
-            "Live evidence must contain the complete stable check matrix.")
-    for name in REQUIRED_CHECKS:
-        check = checks.get(name)
-        require(isinstance(check, dict) and check.get("result") == "pass", f"Live check {name} must pass.")
-        for field in ("os", "executor", "notes"):
-            require(isinstance(check.get(field), str) and bool(check[field].strip()), f"Live check {name} needs {field}.")
-        try:
-            observed = parse_time(check["tested_at"])
-            require(parse_time(build["verified_at"]) < observed <= datetime.now(timezone.utc),
-                    f"Live check {name} must test the CI archives after packaging.")
-        except (KeyError, TypeError, ValueError) as error:
-            raise ValueError(f"Live check {name} needs a valid test time after the build.") from error
+    return [*archives, sums]
 
 
 def main() -> None:
@@ -168,7 +142,7 @@ def main() -> None:
     parser.add_argument("--notes", required=True, type=Path, help="Release notes generated from the stable tag")
     parser.add_argument("--publish", action="store_true", help="Create the stable release after verification")
     args = parser.parse_args()
-    require(bool(re.fullmatch(r"v\d+\.\d+\.\d+", args.tag)), "Use a stable vX.Y.Z tag.")
+    require(bool(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", args.tag)), "Use a stable vX.Y.Z tag.")
     require(args.run > 0, "Pass a positive CI run ID.")
     require(args.notes.is_file(), "Pass the release notes using --notes.")
     if args.publish:
@@ -188,8 +162,7 @@ def main() -> None:
         directory = Path(temp)
         archives = directory / "archives"
         gh("run", "download", str(args.run), "--repo", REPOSITORY, "--name", "silksong-stable", "--dir", str(archives))
-        build, assets = verify_assets(archives, args.tag, commit, run)
-        verify_smoke(read_object(args.smoke), build)
+        assets = verify_assets(archives, args.tag, commit, run)
         verify_notes(args.notes, args.tag[1:], commit, directory)
         cmd = [
             sys.executable,
@@ -197,10 +170,8 @@ def main() -> None:
             "--live-json", str(args.smoke),
             "--build-evidence", str(archives / "build-evidence.json"),
             "--dist-dir", str(archives),
+            "--binding-report", str(archives / "binding-report.txt"),
         ]
-        binding_report = archives / "binding-report.txt"
-        if binding_report.is_file():
-            cmd.extend(["--binding-report", str(binding_report)])
         subprocess.run(cmd, check=True)
         print(f"Verified {args.tag} at {commit} from {run['html_url']}.")
         if args.publish:

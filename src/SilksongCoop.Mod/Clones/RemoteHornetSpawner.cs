@@ -203,9 +203,8 @@ namespace SilksongCoop.Mod.Clones
         }
 
         /// <summary>
-        /// BUG-B4: reports whether the remote peer's clone is currently present in the local
-        /// scene (same scene and alive). Used by revive logic to refuse cross-scene teleports
-        /// and by the AOI/desync gates to skip stale or hidden clones.
+        /// Reports whether the remote peer's clone is actively present and visible in the local
+        /// scene (same scene, alive, and positioned by a fresh transform).
         /// </summary>
         public bool IsRemoteInSameScene(NetworkPeerId peerId)
         {
@@ -223,6 +222,49 @@ namespace SilksongCoop.Mod.Clones
             catch (Exception ex)
             {
                 SilksongCoopPlugin.LogWarn($"[RemoteHornetSpawner] IsRemoteInSameScene error: {ex.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Reports whether the remote peer is in the local room regardless of alive or clone
+        /// visibility state, so UI diagnostics do not show a dead partner as in another room.
+        /// </summary>
+        public bool IsRemotePeerInScene(NetworkPeerId peerId)
+        {
+            try
+            {
+                if (!_activeClones.TryGetValue(peerId, out var controller) || controller == null)
+                    return false;
+                if (!controller.IsInSameScene)
+                    return false;
+                if (controller.gameObject == null || !controller.gameObject.activeInHierarchy)
+                    return false;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[RemoteHornetSpawner] IsRemotePeerInScene error: {ex.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>Reports whether the remote peer's clone renderers are currently visible.</summary>
+        public bool IsRemoteCloneVisible(NetworkPeerId peerId)
+        {
+            try
+            {
+                if (!_activeClones.TryGetValue(peerId, out var controller) || controller == null)
+                    return false;
+                if (!controller.IsVisible)
+                    return false;
+                if (controller.gameObject == null || !controller.gameObject.activeInHierarchy)
+                    return false;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[RemoteHornetSpawner] IsRemoteCloneVisible error: {ex.Message}");
                 return false;
             }
         }
@@ -355,7 +397,8 @@ namespace SilksongCoop.Mod.Clones
             ushort normalizedTime,
             uint timestampMs,
             bool isSameScene,
-            uint sequence)
+            uint sequence,
+            bool sceneGenerationChanged = false)
         {
             try
             {
@@ -370,7 +413,8 @@ namespace SilksongCoop.Mod.Clones
                         normalizedTime,
                         timestampMs,
                         isSameScene,
-                        sequence);
+                        sequence,
+                        sceneGenerationChanged);
                 }
             }
             catch (Exception ex)

@@ -43,7 +43,7 @@ Close the game on all clients before restoring a backup.
 - Steam P2P relies on Steamworks for peer identity and transport.
 
 ### Room Code Hygiene
-- **Use room codes with secrets:** Prefer full room codes (`SK-XXXX-XXXX-XXXX-YYYY-YYYY-YYYY-YYYY` containing an 80-bit pre-shared secret). Public IPv4 hosts require a room code secret (`HostUdp` rejects secretless public binds); direct-IP joins without a secret are restricted to private/loopback/direct LAN usage.
+- **Use room codes with secrets:** Prefer full room codes (`SK-XXXX-XXXX-XXXX-YYYY-YYYY-YYYY-YYYY` containing an 80-bit pre-shared secret). The co-op menu listens on the selected IPv4 interface and creates a secret room code. Wildcard binds and public UDP hosting require a room code with a secret. Direct-IP hosting without a secret binds only to the configured private IPv4 interface or to loopback by default.
 - **Keep codes private:** Do not share room codes on public livestreams, public Discord channels, or screenshots.
 - **Avoid unauthenticated direct IP joins:** Joining via raw IP without a room code skips pre-shared-key authentication on local/private endpoints.
 - **Firewall and port forwarding:** Allow the configured host port, `7777/UDP` by default, on networks where you accept incoming peer traffic.

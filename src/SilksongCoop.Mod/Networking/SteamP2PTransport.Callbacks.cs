@@ -191,16 +191,10 @@ namespace SilksongCoop.Mod.Networking
             }
             else if (IsLobbyMember(remote))
             {
-                // Full mesh: any verified lobby member may be a peer. Only the host may
-                // claim the primary slot here; a client waits for OnLobbyEntered to resolve
-                // the host before accepting game data.
+                // Lobby membership permits the P2P handshake. The first compatible
+                // packet claims the host's primary slot. Clients still wait for the owner.
                 SteamNetworking.AcceptP2PSessionWithUser(remote);
-                if (_remoteSteamId == CSteamID.Nil && IsHost)
-                {
-                    _remoteSteamId = remote;
-                    MarkConnectedPeersDirty();
-                }
-                else if (_remoteSteamId != CSteamID.Nil && _remoteSteamId != remote)
+                if (_remoteSteamId != CSteamID.Nil)
                 {
                     AddAdditionalPeer(remote);
                 }
@@ -258,14 +252,7 @@ namespace SilksongCoop.Mod.Networking
                         return;
                     }
 
-                    if (_remoteSteamId == CSteamID.Nil)
-                    {
-                        _remoteSteamId = joinedUser;
-                        MarkConnectedPeersDirty();
-                        try { SteamNetworking.AcceptP2PSessionWithUser(joinedUser); } catch { /* best-effort */ }
-                        SendHandshake(joinedUser);
-                    }
-                    else if (_remoteSteamId == joinedUser)
+                    if (_remoteSteamId == CSteamID.Nil || _remoteSteamId == joinedUser)
                     {
                         try { SteamNetworking.AcceptP2PSessionWithUser(joinedUser); } catch { /* best-effort */ }
                         SendHandshake(joinedUser);

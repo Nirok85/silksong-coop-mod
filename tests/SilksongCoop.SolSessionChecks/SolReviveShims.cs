@@ -91,6 +91,12 @@ namespace SilksongCoop.Mod.Clones
     {
         public bool InSameScene { get; set; } = true;
         public bool IsRemoteInSameScene(NetworkPeerId peer) => InSameScene;
+        public bool TryGetRemotePosition(NetworkPeerId peer, out float x, out float y)
+        {
+            x = 0f;
+            y = 0f;
+            return InSameScene;
+        }
     }
 }
 

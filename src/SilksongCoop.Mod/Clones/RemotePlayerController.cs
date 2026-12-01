@@ -67,6 +67,8 @@ namespace SilksongCoop.Mod.Clones
         // Death visibility is independent of scene evidence: a partner that died in this
         // room is hidden, but that does not make their scene unknown.
         private bool _partnerAlive = true;
+        private bool _awaitingFreshTransform;
+        private bool _isVisible;
 
         public NetworkPeerId PeerId => _peerId;
         public bool IsPlayer2 => _isPlayer2;
@@ -77,7 +79,9 @@ namespace SilksongCoop.Mod.Clones
         public ushort StateFlags => _stateFlags;
         public uint LastTimestampMs => _clock.LastTimestampMs;
         public bool IsInSameScene => _isInSameScene;
-        public bool IsPresentInScene => _isInSameScene && _partnerAlive;
+        public bool IsPartnerAlive => _partnerAlive;
+        public bool IsVisible => _isVisible;
+        public bool IsPresentInScene => _isInSameScene && _partnerAlive && !_awaitingFreshTransform;
 
         #endregion
 
@@ -104,6 +108,7 @@ namespace SilksongCoop.Mod.Clones
             _senderClockFrozenSinceUnscaled = -1.0;
             _isInSameScene = false;
             _partnerAlive = true;
+            _awaitingFreshTransform = false;
             _buffer.Clear();
             float hueShift = SilksongCoopPlugin.Instance?.Player2HueShiftConfig?.Value
                 ?? PaletteSwapMath.Player2HueShift;
@@ -123,6 +128,10 @@ namespace SilksongCoop.Mod.Clones
         /// <param name="visible">True to show, false to hide.</param>
         public void SetVisibility(bool visible)
         {
+            if (_cachedRenderers != null && _isVisible == visible)
+                return;
+
+            _isVisible = visible;
             if (_cachedRenderers == null)
                 _cachedRenderers = GetComponentsInChildren<Renderer>(includeInactive: true);
             for (int i = 0; i < _cachedRenderers.Length; i++)
@@ -134,7 +143,7 @@ namespace SilksongCoop.Mod.Clones
         /// <summary>
         /// BUG-20: reacts to an explicit SceneTransitionPacket from the remote peer.
         /// Departure hides the clone and drops buffered snapshots immediately; arrival
-        /// re-shows it (the next transform packet re-positions and re-syncs the clock).
+        /// waits for a fresh transform packet before revealing at the new coordinates.
         /// </summary>
         /// <param name="present">True if the remote peer is present in this scene.</param>
         public void SetScenePresence(bool present)
@@ -142,19 +151,24 @@ namespace SilksongCoop.Mod.Clones
             if (present && !_isInSameScene)
             {
                 _isInSameScene = true;
-                SetVisibility(_partnerAlive);
+                _awaitingFreshTransform = true;
+                SetVisibility(false);
             }
             else if (!present && _isInSameScene)
             {
                 _isInSameScene = false;
+                _awaitingFreshTransform = false;
                 SetVisibility(false);
                 _buffer.Clear();
+                _clock.Reset();
+                _senderClockFrozenSinceUnscaled = -1.0;
             }
         }
 
         /// <summary>
         /// Toggles visibility for the partner's death/revive lifecycle without changing
-        /// scene evidence. A revive in another room must not make the clone reappear there.
+        /// scene evidence. A revived partner stays hidden until a fresh transform snaps
+        /// the clone to the post-revive position.
         /// </summary>
         /// <param name="alive">True when the partner is alive.</param>
         public void SetPartnerAlive(bool alive)
@@ -162,13 +176,11 @@ namespace SilksongCoop.Mod.Clones
             if (_partnerAlive == alive) return;
 
             _partnerAlive = alive;
-            SetVisibility(alive && _isInSameScene);
-            if (!alive)
-            {
-                // Dead players stop streaming transforms; buffered snapshots would keep
-                // interpolating their last velocity on the next revive.
-                _buffer.Clear();
-            }
+            _awaitingFreshTransform = alive;
+            SetVisibility(false);
+            _buffer.Clear();
+            _clock.Reset();
+            _senderClockFrozenSinceUnscaled = -1.0;
         }
 
         /// <summary>
@@ -230,7 +242,8 @@ namespace SilksongCoop.Mod.Clones
             ushort normalizedTime,
             uint timestampMs,
             bool isSameScene = true,
-            uint sequence = 0)
+            uint sequence = 0,
+            bool sceneGenerationChanged = false)
         {
             // CRIT-01: If remote player is in a different room/scene, hide clone and ignore position
             if (!isSameScene)
@@ -241,21 +254,22 @@ namespace SilksongCoop.Mod.Clones
                     SetVisibility(false);
                     _buffer.Clear();
                 }
+                else if (sceneGenerationChanged)
+                {
+                    _buffer.Clear();
+                }
+                _awaitingFreshTransform = false;
                 _clock.Reset();
                 _senderClockFrozenSinceUnscaled = -1.0;
                 return;
             }
-            else
+
+            bool enteringOrResetting = !_isInSameScene || sceneGenerationChanged || _awaitingFreshTransform;
+            if (enteringOrResetting)
             {
-                if (!_isInSameScene)
-                {
-                    _isInSameScene = true;
-                    // Only show if alive
-                    SetVisibility(_partnerAlive);
-                    transform.position = new Vector3(posX, posY, transform.position.z);
-                    _clock.Reset();
-                    _buffer.Clear();
-                }
+                _clock.Reset();
+                _senderClockFrozenSinceUnscaled = -1.0;
+                _buffer.Clear();
             }
 
             // The sender stamps packets with its own game clock, which freezes while it is
@@ -276,9 +290,10 @@ namespace SilksongCoop.Mod.Clones
                 return;
             }
 
-            if (!wasCalibrated)
+            if (!wasCalibrated || enteringOrResetting)
             {
-                // Immediately snap position on the first received packet to prevent staying at spawn/default coordinates.
+                // Immediately snap position on arrival, scene change, or post-revive reveal
+                // so the clone never stays at spawn, old-room, or death coordinates.
                 transform.position = new Vector3(posX, posY, transform.position.z);
             }
             else if (reanchored)
@@ -290,12 +305,18 @@ namespace SilksongCoop.Mod.Clones
 
             // A live transform proves the partner is alive only if we haven't received a
             // newer death signal. Rely on death packets as the source of truth; do not
-            // un-hide a clone that was explicitly marked dead.
+            // un-hide a clone that was explicitly marked dead, while still keeping room
+            // presence accurate for F10/F11.
             if (!_partnerAlive)
             {
-                // Do not auto-resurrect from stale transforms
+                _isInSameScene = true;
+                SetVisibility(false);
                 return;
             }
+
+            _isInSameScene = true;
+            _awaitingFreshTransform = false;
+            SetVisibility(true);
 
             if (clockFrozen)
             {

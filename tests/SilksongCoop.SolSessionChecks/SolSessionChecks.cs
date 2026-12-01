@@ -12,6 +12,7 @@ InvalidTargetsPreserveLiveState();
 IncompatibleGameCannotStartSession();
 BackupConfirmationGatesHostAndJoin();
 DnsFailureAndCancellationPreserveLiveState();
+ManualJoinTakesOverReconnectResolution();
 FailedBindEndsExactlyOnce();
 LobbyAndPeerReadinessAreDifferent();
 RoomCodeSurvivesRealUdpReconnect();
@@ -86,24 +87,49 @@ static void DnsFailureAndCancellationPreserveLiveState()
         Require(target.ConnectionAddress == "localhost:7778", "Configured default port was ignored");
         return dns.Task;
     });
-    fixture.PlaceIn(SessionStatus.Connected);
+    var active = fixture.Service.HostSteam();
+    var changes = new List<SessionAttempt>();
+    fixture.Service.AttemptChanged += changes.Add;
     var pending = fixture.Service.JoinUdp(" LOCALHOST ");
     var repeated = fixture.Service.JoinUdp("localhost:7778");
     Require(pending.Stage == SessionAttemptStage.ResolvingAddress && repeated.Id == pending.Id && requests == 1,
         "Repeated join started a second resolution");
+
+    fixture.Service.OnSteamLobbyCreated(fixture.Steam, fixture.Steam.SessionGeneration, 42);
+    Require(fixture.State.Status == SessionStatus.Hosting && fixture.Service.CurrentAttempt.Id == pending.Id,
+        "DNS blocked the pending Steam lobby callback");
     dns.SetException(new SocketException((int)SocketError.HostNotFound));
     fixture.Service.Update();
-    Require(fixture.Service.CurrentAttempt.Stage == SessionAttemptStage.Failed && fixture.Plugin.CleanupCalls == 0 &&
-        fixture.State.Status == SessionStatus.Connected, "Failed DNS closed the active session");
+    Require(changes.Last().Stage == SessionAttemptStage.Failed && changes.Last().Id == pending.Id &&
+        fixture.Service.CurrentAttempt.Id == active.Id && fixture.Service.CurrentAttempt.Stage == SessionAttemptStage.Hosting &&
+        fixture.Plugin.CleanupCalls == 0 && fixture.State.Status == SessionStatus.Hosting,
+        "Failed DNS did not restore the active attempt");
 
     dns = new TaskCompletionSource<IPEndPoint>();
     pending = fixture.Service.JoinUdp("localhost");
     Require(fixture.Service.CancelAttempt(pending.Id), "Could not cancel pending resolution");
     dns.SetResult(new IPEndPoint(IPAddress.Loopback, 7778));
     fixture.Service.Update();
-    Require(fixture.State.Status == SessionStatus.Connected && fixture.Plugin.CleanupCalls == 0 &&
-        fixture.Service.CurrentAttempt.Stage == SessionAttemptStage.Cancelled && fixture.Udp.BoundPort == 0,
-        "Cancelled DNS result started a session");
+    Require(fixture.State.Status == SessionStatus.Hosting && fixture.Plugin.CleanupCalls == 0 &&
+        changes.Last().Stage == SessionAttemptStage.Cancelled && changes.Last().Id == pending.Id &&
+        fixture.Service.CurrentAttempt.Id == active.Id && fixture.Udp.BoundPort == 0,
+        "Cancelled DNS result replaced the active session");
+}
+
+static void ManualJoinTakesOverReconnectResolution()
+{
+    var dns = new TaskCompletionSource<IPEndPoint>();
+    using var fixture = new Fixture(_ => dns.Task);
+    var automatic = fixture.Service.Reconnect("localhost", isSteam: false);
+    Require(automatic.Stage == SessionAttemptStage.ResolvingAddress && fixture.Plugin.ReconnectCancellations == 0,
+        "Automatic DNS unexpectedly cancelled reconnect");
+    var manual = fixture.Service.JoinUdp("localhost");
+    Require(manual.Id == automatic.Id && fixture.Plugin.ReconnectCancellations == 1 &&
+        fixture.Service.HasManualUdpResolution, "Manual join did not replace the old reconnect");
+    dns.SetException(new SocketException((int)SocketError.HostNotFound));
+    fixture.Service.Update();
+    Require(fixture.Service.CurrentAttempt.Stage == SessionAttemptStage.Failed &&
+        fixture.Plugin.ReconnectFailures == 0, "Manual DNS failure restarted the old reconnect");
 }
 
 static void FailedBindEndsExactlyOnce()
@@ -193,6 +219,10 @@ static void PublicUdpRequiresSecretAndRejectsUnauthenticated()
     Require(rejectedPublic.Stage == SessionAttemptStage.Failed && host.Udp.BoundPort == 0,
         "Public UDP hosting without a secret room code must be rejected.");
 
+    var rejectedWildcard = host.Service.HostUdp(port, IPAddress.Loopback, bindAddress: IPAddress.Any);
+    Require(rejectedWildcard.Stage == SessionAttemptStage.Failed && host.Udp.BoundPort == 0,
+        "A private advertised address allowed a secretless wildcard bind.");
+
     var publicSecret = host.Service.HostUdp(port, IPAddress.Parse("203.0.113.10"), requireRoomCode: true);
     Require(publicSecret.Stage == SessionAttemptStage.Hosting &&
         RoomCodeCodec.TryDecode(publicSecret.Address, out _, out int decodedPort) && decodedPort == port &&
@@ -264,14 +294,17 @@ static void StaleCallbacksAcrossTransportsPreserveActiveSession()
     Require(udpProbe.Stage == SessionAttemptStage.ResolvingAddress, "UDP probe did not enter resolution.");
     dns.SetException(new SocketException((int)SocketError.HostNotFound));
     fixture.Service.Update();
-    Require(fixture.Service.CurrentAttempt.Stage == SessionAttemptStage.Failed &&
+    Require(fixture.Service.CurrentAttempt.Id == steamAttempt.Id &&
+        fixture.Service.CurrentAttempt.Stage == SessionAttemptStage.Synchronizing &&
         fixture.State.Status == SessionStatus.Connected && fixture.Plugin.CleanupCalls == 0,
         "Failed UDP resolution disturbed active Steam session.");
 
     // Active Steam session's transport must still be able to end cleanly after a failed UDP probe.
     fixture.State.SetDisconnected(DisconnectReason.Timeout);
     fixture.Service.OnTransportEnded(fixture.Steam, DisconnectReason.Timeout, stillHosting: false);
-    Require(fixture.Service.CurrentAttempt.Stage == SessionAttemptStage.Failed,
+    Require(fixture.Service.CurrentAttempt.Id == steamAttempt.Id &&
+        fixture.Service.CurrentAttempt.Stage == SessionAttemptStage.Failed &&
+        fixture.Service.CurrentAttempt.Error == nameof(DisconnectReason.Timeout),
         "Steam transport end was not tracked.");
 
     // Switch to UDP, then verify stale Steam callbacks cannot end or hijack the UDP session.

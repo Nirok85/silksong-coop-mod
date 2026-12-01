@@ -8,6 +8,8 @@ Readiness follows SaveReady → SharingConfirmed → CatchUpStarted → CatchUpC
 
 Configuration uses `[SaveSharing]`. This new section defaults every category to `false`. A legacy `[Gameplay] SyncQuestFlags` value never authorizes sharing in v15. The first Host or Join requires the player to confirm they checked a backup. The local `BackupConfirmed` setting stores the player's acknowledgment. Players create and check their own backup.
 
+UDP handshake setup expires after 10 seconds. An established connection expires after 15 seconds without traffic that refreshes liveness. A host whose reliable send queue fills sends a best-effort disconnect with the one-byte reason `ReliableQueueExhausted` (7), then keeps listening. Earlier v15 guests treat this as a regular remote disconnect.
+
 ## Update and rollback
 
 Close the game on all clients. Use one matching set of plugin DLLs from the same release. The v15 client rejects older protocol revisions, and UDP room-code authentication binds `SK-` keys to `"SilksongCoop-Session-v15"`. Do not reuse a v15 room code after rolling back to an earlier release; reinstall the same earlier release on every client, generate a fresh room code (or Steam lobby) under that release, and restore the matching pre-session save backup if needed. The `[SaveSharing]` v15 settings are ignored by older releases and `[Network] SaveConnectionHistory` never persists `SK-` codes.

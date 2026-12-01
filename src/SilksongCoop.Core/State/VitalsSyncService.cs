@@ -41,16 +41,21 @@ namespace SilksongCoop.Core.State
         // intentionally capped at 500 (pinned by tests); after eviction a replayed old
         // packet has an older sequence and is still rejected here.
         private readonly Dictionary<(NetworkPeerId Peer, CurrencyType Currency), uint> _lastCurrencySequences = new();
+        private readonly Dictionary<(NetworkPeerId Peer, CurrencyType Currency), uint> _stagedCurrencySequences = new();
+        private readonly Dictionary<(NetworkPeerId Peer, CurrencyType Currency), (uint Sequence, Guid TransactionId)> _pendingFailedCurrency = new();
         private uint _currencySequence;
 
         // A join snapshot seeds the starting balance. Once a currency has changed,
         // only transactions can update it because snapshots have no causal watermark.
         private readonly HashSet<CurrencyType> _activeCurrencies = new();
+        private readonly HashSet<CurrencyType> _committedActiveCurrencies = new();
         private readonly HashSet<CurrencyType> _seededCurrencies = new();
         private long _preSeedRemoteDeltaRosaries;
         private long _preSeedRemoteDeltaShards;
         private int _sharedRosaries;
         private int _sharedShellShards;
+        private int _committedRosaries;
+        private int _committedShellShards;
 
         // Physical drops exist in BOTH simulations (each client kills the same enemy and
         // spawns its own copy). A shared key lets the second pickup be credited only once.
@@ -63,7 +68,20 @@ namespace SilksongCoop.Core.State
             public float Y;
             public CurrencyType Currency;
             public bool ObservedLocally;
+            public Guid StagedTransactionId;
         }
+
+        private struct StagedCurrencyTransaction
+        {
+            public NetworkPeerId Sender;
+            public CurrencySyncPacket Packet;
+            public bool AdvanceSequence;
+            public bool AddedSeedTransaction;
+            public int PreSeedDelta;
+        }
+
+        private readonly List<StagedCurrencyTransaction> _stagedTransactions = new();
+        private readonly HashSet<Guid> _stagedTransactionIds = new();
 
         private readonly List<ClaimedPickup> _claimedPickups = new List<ClaimedPickup>();
         private const int MaxTrackedPickupKeys = 1024;
@@ -230,12 +248,19 @@ namespace SilksongCoop.Core.State
             {
                 SharedRosaries = initialRosaries;
                 SharedShellShards = initialShards;
+                _committedRosaries = initialRosaries;
+                _committedShellShards = initialShards;
                 // New session: peer sequences restart from 1 on both sides. Currency transaction
                 // GUIDs also restart, so the dedup buffer must not carry over stale entries
                 // from a previous session (a reconnecting peer would otherwise have its
                 // legitimate transactions dropped).
                 _lastCurrencySequences.Clear();
+                _stagedCurrencySequences.Clear();
+                _pendingFailedCurrency.Clear();
+                _stagedTransactions.Clear();
+                _stagedTransactionIds.Clear();
                 _activeCurrencies.Clear();
+                _committedActiveCurrencies.Clear();
                 _seededCurrencies.Clear();
                 _preSeedRemoteDeltaRosaries = 0;
                 _preSeedRemoteDeltaShards = 0;

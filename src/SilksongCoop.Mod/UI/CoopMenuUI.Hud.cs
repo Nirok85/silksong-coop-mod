@@ -23,6 +23,17 @@ namespace SilksongCoop.Mod.UI
         }
 
         /// <summary>
+        /// Clears cached localized HUD text and rebuilds the watermark in the active language.
+        /// </summary>
+        public void RefreshLocalizationCaches()
+        {
+            _watermarkInitialized = false;
+            _nextWatermarkRefreshTime = 0f;
+            _diagnosticsOverlay?.InvalidateLocalizationCache();
+            RefreshWatermarkIfNeeded();
+        }
+
+        /// <summary>
         /// Public entry point for updating watermark, removing RTT update latency.
         /// </summary>
         public void UpdateWatermark() => RefreshWatermarkIfNeeded();
@@ -39,12 +50,14 @@ namespace SilksongCoop.Mod.UI
             NetworkPeerId? peerId = _sessionState?.RemotePeerId;
             int rtt = _sessionState?.RoundTripTimeMs ?? 0;
             string menuKey = GetMenuKeyLabel();
+            CoopLanguage activeLanguage = Loc.Current;
 
             bool identityChanged = !_watermarkInitialized ||
                                    connected != _watermarkConnected ||
                                    status != _watermarkStatus ||
                                    peerId != _watermarkPeerId ||
                                    rtt != _watermarkRtt ||
+                                   activeLanguage != _watermarkLanguage ||
                                    !string.Equals(menuKey, _watermarkMenuKey, StringComparison.Ordinal);
 
             if (!identityChanged && now < _nextWatermarkRefreshTime) return;
@@ -55,6 +68,7 @@ namespace SilksongCoop.Mod.UI
             _watermarkPeerId = peerId;
             _watermarkRtt = rtt;
             _watermarkMenuKey = menuKey;
+            _watermarkLanguage = activeLanguage;
             _nextWatermarkRefreshTime = now + WatermarkRefreshInterval;
 
             if (connected)

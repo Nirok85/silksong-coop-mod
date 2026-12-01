@@ -1,12 +1,15 @@
 # Changelog
 
-## [4.0.4-beta.2] - 2026-12-01
+## [4.0.4-beta.2] - 2026-12-02
 
 - The first co-op session requires confirmation that you checked your save backup. Currency, inventory and supported quest flags are separate opt-in options in the co-op menu.
 - Protocol v15 checks that peers chose the same save-sharing options. Install the same build and choose matching settings on every client.
-- Stable tags require a successful game-backed build. The release process verifies the exact CI archives and a manual test record before publishing.
+- UDP hosts listen on the selected interface. If the reliable queue fills, the guest receives a disconnect reason when possible and can reconnect to the same host.
+- A Steam guest claims the host's first peer slot after protocol validation. Cancelling an address lookup preserves the active session and stops stale reconnect attempts.
+- Diagnostics retain the last completed session and report malformed packets separately from handler errors.
+- The release process checks the exact tag, CI archives, game bindings and live verification record before publication.
 
-This prerelease requires matching v15 clients. Release preflight passed against Steam build 22479045 on Linux. Live Steam P2P, LAN/VPN and the full in-game matrix remain pending.
+Install the same build and use matching save-sharing settings on every client. To roll back, reinstall the same earlier release on all clients, make a fresh room code or lobby, and restore the corresponding save backup if needed. See the [v15 protocol guide](https://github.com/Nirok85/silksong-coop-mod/blob/v4.0.4-beta.2/docs/protocol-v15.md).
 
 ## [4.0.3-beta.2] - 2026-11-30 (historical)
 

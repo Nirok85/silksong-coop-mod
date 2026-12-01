@@ -273,6 +273,7 @@ namespace SilksongCoop.Mod
 {
     public sealed class SilksongCoopPlugin
     {
+        public UI.CoopMenuUI? MenuUI { get; set; }
         public static SilksongCoopPlugin? Instance => null;
         public static List<string> Warnings { get; } = new();
         public static void LogWarn(string message) => Warnings.Add(message);
@@ -307,18 +308,11 @@ namespace SilksongCoop.Mod.UI
 {
     public sealed class CoopMenuUI
     {
+        public NetworkDiagnostics Diagnostics { get; } = new();
         public List<string> StatusMessages { get; } = new();
         public void SetStatusMessage(string message) => StatusMessages.Add(message);
     }
 
-    public sealed class NetworkDiagnostics : INetworkDiagnostics
-    {
-        public void RecordPing(float pingMs) { }
-        public void RecordLossPercent(float percent) { }
-        public void RecordSent(int byteCount) { }
-        public void RecordReceived(int byteCount) { }
-        public void RecordRejected() { }
-    }
 }
 
 namespace SilksongCoop.Mod.Networking
@@ -344,6 +338,7 @@ namespace SilksongCoop.Mod.State
         public float WorldReplayProgressAt { get; set; }
         public void BeginCatchUpForNewPeer(NetworkPeerId peer) => PendingWorldReplays.Add(peer);
         public void RemoveWorldReplay(NetworkPeerId peer) => PendingWorldReplays.Remove(peer);
+        public void ResetPeerState(NetworkPeerId peer) => RemoveWorldReplay(peer);
         public void ApplyRemoteHit(EnemySyncPacket packet, NetworkPeerId peer) => throw new NotSupportedException();
         public void ApplyRemoteSnapshot(EnemySnapshotPacket packet, NetworkPeerId peer) => throw new NotSupportedException();
         public List<WorldEventPacket> AppliedWorldEvents { get; } = new();
@@ -362,7 +357,8 @@ namespace SilksongCoop.Mod.Clones
         public void SetRemoteScenePresence(NetworkPeerId peer, bool present) => throw new NotSupportedException();
         public void SetRemotePartnerAlive(NetworkPeerId peer, bool alive) => throw new NotSupportedException();
         public void UpdateRemoteTransform(NetworkPeerId peer, float x, float y, float vx, float vy,
-            byte facing, ushort flags, int clip, ushort time, uint timestamp, bool sameScene, uint sceneGeneration)
+            byte facing, ushort flags, int clip, ushort time, uint timestamp, bool sameScene, uint sceneGeneration,
+            bool sceneGenerationChanged = false)
             => throw new NotSupportedException();
     }
 }
@@ -424,6 +420,9 @@ namespace SilksongCoop.Mod.Services
         public void ResetCurrencyJournal() { }
         public bool CanResumeCurrencyPeer(NetworkPeerId peer) => true;
         public void ForgetCurrencyPeer(NetworkPeerId peer) { }
+        public bool HasPendingWalletReconcile { get; set; }
+        public Action? OnFlushOrRollbackStagedCurrency { get; set; }
+        public void FlushOrRollbackStagedCurrency() => OnFlushOrRollbackStagedCurrency?.Invoke();
         public List<Guid> ReceivedReceipts { get; } = new();
         public void ReceiveCurrencyReceipt(NetworkPeerId peer, Guid transactionId) => ReceivedReceipts.Add(transactionId);
         public void DeferCurrencyReceipt(NetworkPeerId peer, Guid transactionId, Action<NetworkPeerId, Guid>? onSendFailed) { }

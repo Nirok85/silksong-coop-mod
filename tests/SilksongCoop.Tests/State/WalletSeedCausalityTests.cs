@@ -355,7 +355,7 @@ namespace SilksongCoop.Tests.State
             var seed = Capture(Wallet());
             seed.Watermarks = new[] { new WalletSeedWatermark { Peer = Host.Value, Flags = 3 } };
             var bytes = Encode(seed).Take(length).ToArray();
-            Assert.Throws<InvalidOperationException>(() => Decode(bytes));
+            Assert.Throws<PacketDecodeException>(() => Decode(bytes));
         }
 
         [Fact]

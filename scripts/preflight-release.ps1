@@ -116,12 +116,18 @@ if ($currentBeta.Success) {
     foreach ($file in @('docs/testing.md', 'docs/release-checklist.md')) {
         $content = Get-Content -LiteralPath (Join-Path $root $file) -Raw -Encoding UTF8
         Check ($content.Contains("($expectedLink)") -and $content.Contains("(protocol-v$protocolVersion.md)") -and
-            $content -match '/commit/[0-9a-f]{40}\)') "$file links the current beta, its protocol and the tagged source commit"
+            $content.Contains("($repository/tree/v$betaVersion)")) "$file links the current beta, its protocol and the source tag"
     }
 }
 
 $roadmap = Get-Content (Join-Path $root 'ROADMAP.md') -Raw -Encoding UTF8
 Check ($roadmap -match [regex]::Escape("v$modVersion")) "ROADMAP.md mentions v$modVersion"
+if ($currentBeta.Success) {
+    $roadmapBeta = [regex]::Match($roadmap,
+        '(?:Актуальная бета|Кандидат в бета-релиз) — \[v(\d+\.\d+\.\d+-beta\.[1-9]\d*)\]\([^)]*/releases/tag/v(\d+\.\d+\.\d+-beta\.[1-9]\d*)\)')
+    Check ($roadmapBeta.Success -and $roadmapBeta.Groups[1].Value -ceq $betaVersion -and
+        $roadmapBeta.Groups[2].Value -ceq $betaVersion) "ROADMAP.md identifies beta $betaVersion"
+}
 
 Write-Host '==> Working tree' -ForegroundColor Cyan
 $status = & git -C $root status --porcelain

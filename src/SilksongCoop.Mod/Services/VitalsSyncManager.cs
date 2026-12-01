@@ -30,14 +30,19 @@ namespace SilksongCoop.Mod.Services
         private readonly HashSet<NetworkPeerId> _currencyPeersReady = new();
         // Per-peer cursor in the unconfirmed journal. A reconnect starts again at index zero.
         private readonly Dictionary<NetworkPeerId, int> _nextCurrencySend = new();
+        private readonly Dictionary<NetworkPeerId, (Guid TransactionId, float NextRetryAt, float Deadline)> _currencyHeadAwait = new();
         private readonly Dictionary<NetworkPeerId, (WalletSeedPacket[] Parts, int Next)> _seedSends = new();
         private readonly Dictionary<NetworkPeerId, (VitalsSyncPacket Packet, float RetryAt)> _pendingVitals = new();
         private readonly List<(NetworkPeerId Peer, Guid TransactionId)> _deferredReceipts = new();
         private Action<NetworkPeerId, Guid>? _onDeferredReceiptFailed;
         private bool _applyingLocalCurrency;
+        private float _walletReconcileDeadline;
 
         private const int MaxUnconfirmedTransactions = 4096;
         private const float VitalsRetrySeconds = 0.25f;
+        private const float CurrencyReceiptRetrySeconds = 2.0f;
+        private const float CurrencyReceiptTimeoutSeconds = 30.0f;
+        private const float WalletReconcileTimeoutSeconds = 30.0f;
 
         private static readonly System.Reflection.FieldInfo CurrencyUpdateQueued =
             AccessTools.Field(typeof(CurrencyManager), "updateQueued");
@@ -117,18 +122,22 @@ namespace SilksongCoop.Mod.Services
 
         public void OnSessionEnded()
         {
+            FlushOrRollbackStagedCurrency();
             _currencyPeersReady.Clear();
             _nextCurrencySend.Clear();
+            _currencyHeadAwait.Clear();
             _seedSends.Clear();
             _pendingVitals.Clear();
             _deferredReceipts.Clear();
             _walletReconcilePlayerData = null;
+            _walletReconcileDeadline = 0f;
         }
 
         internal void ResetCurrencyJournal()
         {
             _currencyJournal.Clear();
             _nextCurrencySend.Clear();
+            _currencyHeadAwait.Clear();
             _exhaustedCurrencyJournals.Clear();
             _journalWarned.Clear();
         }
@@ -137,6 +146,7 @@ namespace SilksongCoop.Mod.Services
         {
             _currencyPeersReady.Remove(peer);
             _nextCurrencySend.Remove(peer);
+            _currencyHeadAwait.Remove(peer);
             _seedSends.Remove(peer);
             _pendingVitals.Remove(peer);
             _deferredReceipts.RemoveAll(entry => entry.Peer == peer);
@@ -146,6 +156,7 @@ namespace SilksongCoop.Mod.Services
         {
             _currencyJournal.Remove(peer);
             _nextCurrencySend.Remove(peer);
+            _currencyHeadAwait.Remove(peer);
             _seedSends.Remove(peer);
             _exhaustedCurrencyJournals.Remove(peer);
             _journalWarned.Remove(peer);
@@ -169,6 +180,16 @@ namespace SilksongCoop.Mod.Services
             journal.RemoveAt(index);
             if (_nextCurrencySend.TryGetValue(peer, out int next) && index < next)
                 _nextCurrencySend[peer] = next - 1;
+            if (index == 0)
+            {
+                _currencyHeadAwait.Remove(peer);
+                if (journal.Count > 0 && _nextCurrencySend.TryGetValue(peer, out int remainingNext) && remainingNext > 0)
+                {
+                    float now = Time.unscaledTime;
+                    _currencyHeadAwait[peer] = (journal[0].TransactionId, now + CurrencyReceiptRetrySeconds,
+                        now + CurrencyReceiptTimeoutSeconds);
+                }
+            }
         }
 
         internal long GetPendingCurrencyDelta(NetworkPeerId peer, Core.Protocol.Packets.CurrencyType currency)
@@ -208,6 +229,38 @@ namespace SilksongCoop.Mod.Services
         {
             var transport = _transportService.ActiveTransport;
             if (transport == null || !_currencyPeersReady.Contains(peer) || !_currencyJournal.TryGetValue(peer, out var journal)) return;
+            if (journal.Count == 0)
+            {
+                _currencyHeadAwait.Remove(peer);
+                return;
+            }
+
+            float now = Time.unscaledTime;
+            _nextCurrencySend.TryGetValue(peer, out int sentCursor);
+            if (sentCursor > 0)
+            {
+                var headPacket = journal[0];
+                if (!_currencyHeadAwait.TryGetValue(peer, out var head) || head.TransactionId != headPacket.TransactionId)
+                {
+                    _currencyHeadAwait[peer] = (headPacket.TransactionId, now + CurrencyReceiptRetrySeconds,
+                        now + CurrencyReceiptTimeoutSeconds);
+                }
+                else if (now >= head.Deadline)
+                {
+                    _currencyHeadAwait.Remove(peer);
+                    SilksongCoopPlugin.LogWarn($"[Coop] Currency receipt timed out for peer {peer.Value}.");
+                    FailPeerOrDisconnect(peer);
+                    return;
+                }
+                else if (now >= head.NextRetryAt)
+                {
+                    float retryDelay = PacketSender.SendTo(transport, peer, headPacket, DeliveryMethod.ReliableOrdered, NetworkChannels.Currency, 64, Diagnostics)
+                        ? CurrencyReceiptRetrySeconds
+                        : VitalsRetrySeconds;
+                    _currencyHeadAwait[peer] = (headPacket.TransactionId, now + retryDelay, head.Deadline);
+                }
+            }
+
             int budget = 32;
             while (budget-- > 0 && _currencyPeersReady.Contains(peer))
             {
@@ -215,6 +268,11 @@ namespace SilksongCoop.Mod.Services
                 if (next >= journal.Count) break;
                 var packet = journal[next];
                 if (!PacketSender.SendTo(transport, peer, packet, DeliveryMethod.ReliableOrdered, NetworkChannels.Currency, 64, Diagnostics)) break;
+                if (next == 0 && !_currencyHeadAwait.ContainsKey(peer))
+                {
+                    _currencyHeadAwait[peer] = (packet.TransactionId, now + CurrencyReceiptRetrySeconds,
+                        now + CurrencyReceiptTimeoutSeconds);
+                }
                 _nextCurrencySend.TryGetValue(peer, out next);
                 if (_currencyPeersReady.Contains(peer) && next < journal.Count && journal[next].TransactionId == packet.TransactionId)
                     _nextCurrencySend[peer] = next + 1;
@@ -364,6 +422,10 @@ namespace SilksongCoop.Mod.Services
             _deferredReceipts.Add((peer, transactionId));
         }
 
+        internal bool HasPendingWalletReconcile =>
+            _walletReconcilePlayerData != null ||
+            (_vitalsSync is VitalsSyncService concrete && concrete.HasStagedCurrency);
+
         private CurrencyWriteStatus ApplyLocalCurrencyToSave(Core.Protocol.Packets.CurrencyType type, int targetTotal)
         {
             var pd = PlayerData.instance;
@@ -373,8 +435,20 @@ namespace SilksongCoop.Mod.Services
             {
                 if (CurrencyUpdateQueued != null && (bool)CurrencyUpdateQueued.GetValue(null))
                 {
-                    _walletReconcilePlayerData = pd;
+                    ScheduleWalletReconcile();
                     return CurrencyWriteStatus.Deferred;
+                }
+
+                if (_walletReconcilePlayerData != null)
+                {
+                    OnCurrencyQueueDrained();
+                    if (CurrencyUpdateQueued != null && (bool)CurrencyUpdateQueued.GetValue(null))
+                    {
+                        ScheduleWalletReconcile();
+                        return CurrencyWriteStatus.Deferred;
+                    }
+                    if (_walletReconcilePlayerData != null)
+                        return CurrencyWriteStatus.Failed;
                 }
 
                 _applyingLocalCurrency = true;
@@ -408,18 +482,72 @@ namespace SilksongCoop.Mod.Services
             }
         }
 
-        internal void ScheduleWalletReconcile() => _walletReconcilePlayerData = PlayerData.instance;
+        internal void ScheduleWalletReconcile()
+        {
+            if (_walletReconcilePlayerData == null || _walletReconcileDeadline <= 0f)
+                _walletReconcileDeadline = Time.unscaledTime + WalletReconcileTimeoutSeconds;
+            _walletReconcilePlayerData = PlayerData.instance;
+        }
+
+        internal void FlushOrRollbackStagedCurrency()
+        {
+            if (_vitalsSync is not VitalsSyncService concrete || !concrete.HasStagedCurrency)
+                return;
+
+            var pd = _walletReconcilePlayerData;
+            if (pd != null && ReferenceEquals(pd, PlayerData.instance) &&
+                !(CurrencyUpdateQueued != null && (bool)CurrencyUpdateQueued.GetValue(null)))
+            {
+                try
+                {
+                    using (RemoteApplyScope.Begin())
+                    {
+                        int rosaryDiff = _vitalsSync.SharedRosaries - pd.geo;
+                        if (rosaryDiff != 0)
+                            ProcessCurrency(rosaryDiff, CurrencyType.Money, true);
+
+                        int shardDiff = _vitalsSync.SharedShellShards - pd.ShellShards;
+                        if (shardDiff != 0)
+                            ProcessCurrency(shardDiff, CurrencyType.Shard, true);
+                    }
+
+                    if (pd.geo == _vitalsSync.SharedRosaries && pd.ShellShards == _vitalsSync.SharedShellShards)
+                    {
+                        concrete.CommitStagedCurrency();
+                        _walletReconcilePlayerData = null;
+                        _walletReconcileDeadline = 0f;
+                        return;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    SilksongCoopPlugin.LogWarn($"[VitalsSyncManager] Session-end wallet reconcile failed; rolling back staged currency: {ex.Message}");
+                }
+            }
+
+            concrete.RollbackStagedCurrency();
+            _walletReconcilePlayerData = null;
+            _walletReconcileDeadline = 0f;
+            _deferredReceipts.Clear();
+        }
 
         internal void OnCurrencyQueueDrained()
         {
             var pd = _walletReconcilePlayerData;
-            _walletReconcilePlayerData = null;
-            if (pd == null || !ReferenceEquals(pd, PlayerData.instance))
+            if (pd == null) return;
+            if (CurrencyUpdateQueued != null && (bool)CurrencyUpdateQueued.GetValue(null))
+                return;
+
+            if (!ReferenceEquals(pd, PlayerData.instance))
             {
+                _walletReconcilePlayerData = null;
+                _walletReconcileDeadline = 0f;
+                (_vitalsSync as VitalsSyncService)?.RollbackStagedCurrency();
                 _deferredReceipts.Clear();
                 return;
             }
 
+            bool reconciled = false;
             try
             {
                 using (RemoteApplyScope.Begin())
@@ -432,17 +560,46 @@ namespace SilksongCoop.Mod.Services
                     if (shardDiff != 0)
                         ProcessCurrency(shardDiff, CurrencyType.Shard, true);
                 }
+
+                reconciled = pd.geo == _vitalsSync.SharedRosaries &&
+                             pd.ShellShards == _vitalsSync.SharedShellShards;
             }
             catch (Exception ex)
             {
                 SilksongCoopPlugin.LogWarn($"[VitalsSyncManager] Deferred wallet reconcile failed: {ex.Message}");
+            }
+
+            if (!reconciled)
+            {
+                if (Time.unscaledTime < _walletReconcileDeadline)
+                {
+                    _walletReconcilePlayerData = pd;
+                    return;
+                }
+
+                SilksongCoopPlugin.LogWarn("[VitalsSyncManager] Deferred wallet reconcile timed out; rolling back staged currency.");
+                _walletReconcilePlayerData = null;
+                _walletReconcileDeadline = 0f;
+                (_vitalsSync as VitalsSyncService)?.RollbackStagedCurrency();
+                var affectedPeers = _deferredReceipts.Select(entry => entry.Peer).Distinct().ToArray();
+                _deferredReceipts.Clear();
+                foreach (var peer in affectedPeers)
+                    FailPeerOrDisconnect(peer);
                 return;
             }
 
-            if (pd.geo != _vitalsSync.SharedRosaries || pd.ShellShards != _vitalsSync.SharedShellShards)
-                return;
-
+            _walletReconcilePlayerData = null;
+            _walletReconcileDeadline = 0f;
+            (_vitalsSync as VitalsSyncService)?.CommitStagedCurrency();
             FlushDeferredReceipts();
+        }
+
+        private void FailPeerOrDisconnect(NetworkPeerId peer)
+        {
+            if (_transportService.ActiveTransport is SteamP2PTransport steam)
+                steam.FailReliablePeer(peer);
+            else
+                SilksongCoopPlugin.Instance?.DisconnectFromSession(DisconnectReason.ConnectionFailed);
         }
 
         private void FlushDeferredReceipts()

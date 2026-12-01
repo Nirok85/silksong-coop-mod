@@ -295,5 +295,48 @@ namespace SilksongCoop.Tests.State
             Assert.Equal(DeathState.Alive, coordinator.CurrentState);
             Assert.Equal(1u, coordinator.CurrentEpoch);
         }
+
+        [Fact]
+        public void SpectatorCameraTarget_RequiresAliveSameScenePartnerWithFreshPosition()
+        {
+            var coordinator = new DeathLifecycleCoordinator();
+            var otherRoom = Peer(2);
+            var sameRoom = Peer(3);
+            coordinator.RegisterRemotePeer(otherRoom);
+            coordinator.RegisterRemotePeer(sameRoom);
+
+            // Living peers without fresh transform or scene match cannot drive the camera.
+            Assert.False(coordinator.TryGetSpectatorCameraTarget(out _, out _, out _));
+
+            coordinator.SetRemotePeerInSameScene(otherRoom, false);
+            coordinator.SetRemotePeerInSameScene(sameRoom, true);
+            Assert.False(coordinator.TryGetSpectatorCameraTarget(out _, out _, out _));
+
+            // Stale out-of-scene or non-finite coordinates are rejected; valid same-room transform succeeds.
+            coordinator.UpdatePartnerPosition(otherRoom, 10f, 10f);
+            Assert.False(coordinator.TryGetSpectatorCameraTarget(out _, out _, out _));
+
+            coordinator.UpdatePartnerPosition(sameRoom, 25f, -6f);
+            Assert.True(coordinator.TryGetSpectatorCameraTarget(out var target, out float x, out float y));
+            Assert.Equal(sameRoom, target);
+            Assert.Equal(25f, x);
+            Assert.Equal(-6f, y);
+
+            // Non-finite coordinates invalidate fresh camera targeting.
+            coordinator.UpdatePartnerPosition(sameRoom, float.NaN, 1f);
+            Assert.False(coordinator.TryGetSpectatorCameraTarget(out _, out _, out _));
+
+            coordinator.UpdatePartnerPosition(sameRoom, 30f, 40f);
+            Assert.True(coordinator.TryGetSpectatorCameraTarget(out _, out _, out _));
+
+            // Leaving the scene or dying clears the spectator target immediately.
+            coordinator.SetRemotePeerInSameScene(sameRoom, false);
+            Assert.False(coordinator.TryGetSpectatorCameraTarget(out _, out _, out _));
+
+            coordinator.SetRemotePeerInSameScene(sameRoom, true);
+            coordinator.UpdatePartnerPosition(sameRoom, 30f, 40f);
+            coordinator.OnRemotePartnerDied(sameRoom, 30f, 40f);
+            Assert.False(coordinator.TryGetSpectatorCameraTarget(out _, out _, out _));
+        }
     }
 }

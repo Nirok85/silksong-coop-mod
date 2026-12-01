@@ -14,7 +14,7 @@
 | Канал | Версия | Протокол | Архивы |
 | --- | --- | --- | --- |
 | Стабильный | v4.0.1 · `3df307fa0393` | [v12](docs/protocol-v12.md) | [Стабильный релиз](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.1) |
-| Бета | v4.0.4-beta.2 · `6f3779c656b6` | [v15](docs/protocol-v15.md) | [Бета-релиз](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.4-beta.2) |
+| Бета | v4.0.4-beta.2 · кандидат | [v15](docs/protocol-v15.md) | [Бета-релиз](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.4-beta.2) |
 | Разработка | **4.0.4** | [v15](docs/protocol-v15.md) | Собирается из текущих исходников как `SilksongCoop_v4.0.4.zip` |
 
 Меняйте версию мода у всех участников одновременно. В протоколе v15 коды комнаты `SK-` криптографически привязаны к `"SilksongCoop-Session-v15"`, поэтому при откате установите одну и ту же прежнюю версию у всех игроков, сгенерируйте новые коды комнаты под неё и при необходимости восстановите соответствующую копию сохранения. **Ограничение выпуска:** публикация новых beta и stable-тегов заблокирована до закрытия всех находок P0, прохождения CI и полного двухклиентского прогона живой матрицы Unity с проверкой через [docs/audit-2026-12-01.md](docs/audit-2026-12-01.md) и [`scripts/verify-live-evidence.py`](scripts/verify-live-evidence.py).
@@ -23,7 +23,7 @@
 
 ## Установка и обновление
 
-Имена архивов ниже относятся к стабильной версии. Для беты скачайте архив нужного типа со [страницы v4.0.4-beta.2](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.4-beta.2). Собирайте текущие исходники по [руководству](docs/RELEASING.md).
+Имена архивов ниже относятся к стабильной версии. Архивы опубликованных бета-версий доступны в [GitHub Releases](https://github.com/Nirok85/silksong-coop-mod/releases). Собирайте текущие исходники по [руководству](docs/RELEASING.md).
 
 - **Windows x64 (полный пакет):** Закройте игру и распакуйте `SilksongCoop_v4.0.1.zip` в каталог установки игры. Пакет уже содержит BepInEx 5.4.21. Файл `winhttp.dll` должен находиться рядом с исполняемым файлом игры.
 - **Если BepInEx 5.4.x уже установлен:** Скачайте `SilksongCoop_v4.0.1_plugin-only.zip` и поместите обе DLL мода в папку `BepInEx/plugins/SilksongCoop/`. На Linux и macOS используйте загрузчик BepInEx для своей платформы.

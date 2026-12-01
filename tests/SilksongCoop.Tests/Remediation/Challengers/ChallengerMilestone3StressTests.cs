@@ -653,7 +653,7 @@ namespace SilksongCoop.Tests
             Assert.False(reader.TryReadHeader(out var rHeader));
             Assert.Equal(0, reader.Position);
 
-            Assert.Throws<InvalidOperationException>(() =>
+            Assert.Throws<PacketDecodeException>(() =>
             {
                 var r = new PacketReader(buffer);
                 r.ReadHeader();
@@ -676,8 +676,8 @@ namespace SilksongCoop.Tests
             Assert.True(PacketHeader.TryReadFrom(buffer, out var parsedHeader));
             Assert.Equal(PacketType.VitalsSync, parsedHeader.PacketId);
 
-            // Deserializing the packet with truncated payload must throw InvalidOperationException
-            Assert.Throws<InvalidOperationException>(() =>
+            // Deserializing the packet with truncated payload must throw PacketDecodeException
+            Assert.Throws<PacketDecodeException>(() =>
             {
                 var reader = new PacketReader(buffer);
                 VitalsSyncPacket.Deserialize(ref reader);
@@ -699,8 +699,8 @@ namespace SilksongCoop.Tests
             Assert.True(PacketHeader.TryReadFrom(buffer, out var parsedHeader));
             Assert.Equal(PacketType.CurrencySync, parsedHeader.PacketId);
 
-            // Deserializing the packet with truncated payload must throw InvalidOperationException
-            Assert.Throws<InvalidOperationException>(() =>
+            // Deserializing the packet with truncated payload must throw PacketDecodeException
+            Assert.Throws<PacketDecodeException>(() =>
             {
                 var reader = new PacketReader(buffer);
                 CurrencySyncPacket.Deserialize(ref reader);

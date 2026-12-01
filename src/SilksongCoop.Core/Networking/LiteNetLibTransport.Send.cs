@@ -80,7 +80,12 @@ namespace SilksongCoop.Core.Networking
                     if (_reliableQueue.Count >= ReliableQueueCapacity)
                     {
                         CoopLog.Warn("[UDP] Reliable queue exhausted; disconnecting to avoid silent state loss.");
-                        if (IsHost) DropPeerForTimeout(DisconnectReason.Timeout);
+                        if (IsHost)
+                        {
+                            Span<byte> reason = stackalloc byte[1] { (byte)DisconnectReason.ReliableQueueExhausted };
+                            SendEnvelope(UdpFrameType.Disconnect, 0, 0, DeliveryMethod.Unreliable, reason);
+                            DropPeerWhileHosting(DisconnectReason.ReliableQueueExhausted);
+                        }
                         else Disconnect(DisconnectReason.ConnectionFailed);
                         return false;
                     }
@@ -274,7 +279,7 @@ namespace SilksongCoop.Core.Networking
                     // Client-side connection timeout: avoid stuck "Connecting" state (UX)
                     if (!IsHost && !IsConnected && _remoteEndPoint != null && _socket != null && _connectionAttemptStartMs > 0)
                     {
-                        if (GetTimestampMs() - _connectionAttemptStartMs > AdaptiveConnectionTimeoutMs)
+                        if (GetTimestampMs() - _connectionAttemptStartMs > ConnectionTimeoutMs)
                         {
                             var peer = _remotePeerId ?? new NetworkPeerId(0);
                             _connectionAttemptStartMs = 0;
@@ -304,10 +309,10 @@ namespace SilksongCoop.Core.Networking
                     // timed out and stayed "Connected" forever)
                     if (IsConnected && _remoteEndPoint != null && _socket != null && _lastReceivedMs > 0)
                     {
-                        if (GetTimestampMs() - _lastReceivedMs > AdaptiveHeartbeatTimeoutMs)
+                        if (GetTimestampMs() - _lastReceivedMs > HeartbeatTimeoutMs)
                         {
                             // BUG-N13: a host must keep listening so the partner can reconnect.
-                            if (IsHost) DropPeerForTimeout(DisconnectReason.Timeout);
+                            if (IsHost) DropPeerWhileHosting(DisconnectReason.Timeout);
                             else Disconnect(DisconnectReason.Timeout);
                             return;
                         }
@@ -364,7 +369,7 @@ namespace SilksongCoop.Core.Networking
                     if (connectionLost)
                     {
                         // BUG-N13: keep the host listening for a reconnect.
-                        if (IsHost) DropPeerForTimeout(DisconnectReason.Timeout);
+                        if (IsHost) DropPeerWhileHosting(DisconnectReason.Timeout);
                         else Disconnect(DisconnectReason.Timeout);
                         return;
                     }
