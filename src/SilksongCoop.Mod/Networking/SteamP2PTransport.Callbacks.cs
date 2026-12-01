@@ -128,9 +128,13 @@ namespace SilksongCoop.Mod.Networking
                 }
 
                 CSteamID hostId = SteamMatchmaking.GetLobbyOwner(_lobbyId);
-                if (hostId == CSteamID.Nil)
+                CSteamID selfId = CSteamID.Nil;
+                try { selfId = SteamUser.GetSteamID(); } catch { /* best-effort */ }
+                if (hostId == CSteamID.Nil || (selfId != CSteamID.Nil && hostId == selfId))
                 {
-                    Logger?.LogWarning("[Steam] Lobby owner is nil - cannot connect");
+                    Logger?.LogWarning(hostId == CSteamID.Nil
+                        ? "[Steam] Lobby owner is nil - cannot connect"
+                        : "[Steam] Lobby owner resolved to local user - refusing self-hosted join");
                     _connectionAttemptStartMs = 0;
                     try { SteamMatchmaking.LeaveLobby(_lobbyId); } catch { /* best-effort */ }
                     _lobbyId = CSteamID.Nil;

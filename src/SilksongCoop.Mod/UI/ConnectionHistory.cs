@@ -5,8 +5,8 @@ using SilksongCoop.Core.Networking;
 namespace SilksongCoop.Mod.UI
 {
     /// <summary>
-    /// Persisted list of recent connection targets (IP:port, room codes or Steam lobby IDs) for quick re-join.
-    /// Stores up to 5 entries, deduplicating as items are added. Uses PlayerPrefs for persistence.
+    /// Recent non-secret connection targets (IP:port endpoints, hostnames, or Steam lobby IDs) for quick re-join.
+    /// Stores up to 5 entries in memory and optionally persists them to PlayerPrefs when enabled; room code secrets are excluded.
     /// </summary>
     public class ConnectionHistory
     {
@@ -128,7 +128,7 @@ namespace SilksongCoop.Mod.UI
                 if (!string.IsNullOrEmpty(trimmed) &&
                     trimmed.Length <= maxTargetLength &&
                     !result.Contains(trimmed) &&
-                    !RoomCodeCodec.TryDecode(trimmed, out _, out _))
+                    !IsSecretTarget(trimmed))
                 {
                     result.Add(trimmed);
                     if (result.Count >= maxEntries)
@@ -168,7 +168,7 @@ namespace SilksongCoop.Mod.UI
 
             try
             {
-                var persistable = _entries.FindAll(target => !RoomCodeCodec.TryDecode(target, out _, out _));
+                var persistable = _entries.FindAll(target => !IsSecretTarget(target));
                 string raw = string.Join(Separator.ToString(), persistable);
                 if (raw.Length == 0)
                     UnityEngine.PlayerPrefs.DeleteKey(PrefsKey);
@@ -180,6 +180,14 @@ namespace SilksongCoop.Mod.UI
             {
                 SilksongCoopPlugin.LogWarn($"[ConnectionHistory] Failed to save: {ex.Message}");
             }
+        }
+
+        internal static bool IsSecretTarget(string target)
+        {
+            if (string.IsNullOrWhiteSpace(target)) return false;
+            var trimmed = target.Trim();
+            return RoomCodeCodec.TryDecode(trimmed, out _, out _) ||
+                   trimmed.StartsWith("SK-", StringComparison.OrdinalIgnoreCase);
         }
     }
 }

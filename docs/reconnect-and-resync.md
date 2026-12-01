@@ -1,6 +1,6 @@
 # Reconnect and resync
 
-This guide describes development 4.0.4 and [protocol v15](protocol-v15.md). Opt-in save sharing is agreed during `PeerReady`. Disabled categories omit their data from catch-up.
+This guide describes the current beta and development builds and [protocol v15](protocol-v15.md). Opt-in save sharing is agreed during `PeerReady`. Disabled categories omit their data from catch-up.
 
 ## What works today
 

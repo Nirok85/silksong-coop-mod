@@ -61,18 +61,33 @@ namespace SilksongCoop.Mod.Services
             if (advertisedAddress != null && advertisedAddress.AddressFamily != AddressFamily.InterNetwork)
                 return Reject("An IPv4 address is required.");
             if (requireRoomCode && advertisedAddress == null) return Reject("An advertised IPv4 address is required.");
+            if (!requireRoomCode && advertisedAddress != null && !IsPrivateOrLoopbackIpv4(advertisedAddress))
+                return Reject("Public UDP hosting requires a room code with a secret.");
 
-            string? code = advertisedAddress == null ? null : requireRoomCode
+            string? code = requireRoomCode && advertisedAddress != null
                 ? RoomCodeCodec.EncodeWithSecret(advertisedAddress, port)
-                : RoomCodeCodec.Encode(advertisedAddress, port);
-            return Start(udp, code ?? $"UDP:{port}", SessionAttemptStage.Hosting, () =>
+                : null;
+            string displayAddress = code ?? (advertisedAddress != null ? $"{advertisedAddress}:{port}" : $"UDP:{port}");
+            return Start(udp, displayAddress, SessionAttemptStage.Hosting, () =>
             {
                 udp.SetLocalPeerId(1, "Host");
                 udp.SetRoomCode(code);
                 udp.RequireRoomCode = requireRoomCode;
                 udp.StartHost(port);
-                SessionState.SetHosting(udp.LocalPeerId, code ?? $"UDP:{port}");
+                SessionState.SetHosting(udp.LocalPeerId, displayAddress);
             });
+        }
+
+        private static bool IsPrivateOrLoopbackIpv4(IPAddress address)
+        {
+            byte[] bytes = address.GetAddressBytes();
+            if (bytes.Length != 4) return false;
+            return bytes[0] == 127 || // Loopback 127.0.0.0/8
+                   bytes[0] == 10 || // RFC1918 10.0.0.0/8
+                   (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) || // RFC1918 172.16.0.0/12
+                   (bytes[0] == 192 && bytes[1] == 168) || // RFC1918 192.168.0.0/16
+                   (bytes[0] == 169 && bytes[1] == 254) || // Link-local 169.254.0.0/16
+                   (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127); // CGNAT 100.64.0.0/10
         }
 
         public SessionAttempt HostSteam()
@@ -140,7 +155,6 @@ namespace SilksongCoop.Mod.Services
             if (IsJoining(udp, target.ConnectionAddress)) return CurrentAttempt;
 
             AbandonResolution();
-            _attemptTransport = udp;
             long id = ++_nextId;
             _pendingUdp = (id, target, _resolveUdp(target), reconnecting);
             SetAttempt(new SessionAttempt(id, SessionAttemptStage.ResolvingAddress, target.ConnectionAddress));
@@ -149,7 +163,8 @@ namespace SilksongCoop.Mod.Services
         }
 
         private bool IsJoining(INetworkTransport transport, string address) =>
-            ReferenceEquals(_attemptTransport, transport) && CurrentAttempt.Address == address &&
+            (ReferenceEquals(_attemptTransport, transport) || ReferenceEquals(_transports.UdpTransport, transport) && _pendingUdp.HasValue) &&
+            CurrentAttempt.Address == address &&
             (CurrentAttempt.Stage == SessionAttemptStage.ResolvingAddress ||
              CurrentAttempt.Stage == SessionAttemptStage.Connecting ||
              CurrentAttempt.Stage == SessionAttemptStage.Synchronizing);
@@ -157,17 +172,21 @@ namespace SilksongCoop.Mod.Services
         internal void Update()
         {
             AdvanceResolution();
-            if (!ReferenceEquals(_attemptTransport, _transports.ActiveTransport)) return;
+            var active = _transports.ActiveTransport;
+            if (active == null) return;
             var stage = CurrentAttempt.Stage;
-            if (stage == SessionAttemptStage.Connecting || stage == SessionAttemptStage.Hosting)
+            if (ReferenceEquals(_attemptTransport, active))
             {
-                if (SessionState.IsConnected) SetStage(SessionAttemptStage.Synchronizing);
-            }
-            if (CurrentAttempt.Stage == SessionAttemptStage.Synchronizing &&
-                SessionState.RemotePeerId is NetworkPeerId peer &&
-                _plugin.HandshakeCoordinator?.IsPeerReady(peer) == true)
-            {
-                SetStage(SessionAttemptStage.PeerReady);
+                if (stage == SessionAttemptStage.Connecting || stage == SessionAttemptStage.Hosting)
+                {
+                    if (SessionState.IsConnected) SetStage(SessionAttemptStage.Synchronizing);
+                }
+                if (CurrentAttempt.Stage == SessionAttemptStage.Synchronizing &&
+                    SessionState.RemotePeerId is NetworkPeerId peer &&
+                    _plugin.HandshakeCoordinator?.IsPeerReady(peer) == true)
+                {
+                    SetStage(SessionAttemptStage.PeerReady);
+                }
             }
         }
 

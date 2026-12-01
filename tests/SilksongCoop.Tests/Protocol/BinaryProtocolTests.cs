@@ -8,6 +8,50 @@ namespace SilksongCoop.Tests
 {
     public class BinaryProtocolTests
     {
+        [Theory]
+        [InlineData(SaveSharing.None)]
+        [InlineData(SaveSharing.Currency)]
+        [InlineData(SaveSharing.Inventory)]
+        [InlineData(SaveSharing.QuestFlags)]
+        [InlineData(SaveSharing.Currency | SaveSharing.Inventory)]
+        [InlineData(SaveSharing.Currency | SaveSharing.QuestFlags)]
+        [InlineData(SaveSharing.Inventory | SaveSharing.QuestFlags)]
+        [InlineData(SaveSharing.All)]
+        public void PeerReady_RoundTripsEveryMask(SaveSharing sharing)
+        {
+            var original = new PeerReadyPacket
+            {
+                Header = new PacketHeader(PacketType.PeerReady, NetworkChannels.Currency, 0, 0),
+                SaveInstance = Guid.NewGuid(),
+                Sharing = sharing
+            };
+            var writer = new PacketWriter(stackalloc byte[PeerReadyPacket.WireSize]);
+            original.Serialize(ref writer);
+
+            Assert.True(PeerReadyPacket.TryRead(writer.WrittenSpan, out var decoded));
+            Assert.Equal(original.SaveInstance, decoded.SaveInstance);
+            Assert.Equal(sharing, decoded.Sharing);
+        }
+
+        [Theory]
+        [InlineData(0x08, false)]
+        [InlineData(0x80, false)]
+        [InlineData(0x07, true)]
+        public void PeerReady_RejectsUnknownBitsAndTrailingBytes(byte mask, bool appendByte)
+        {
+            var packet = new PeerReadyPacket
+            {
+                Header = new PacketHeader(PacketType.PeerReady, NetworkChannels.World, 0, 0),
+                SaveInstance = Guid.NewGuid(),
+                Sharing = (SaveSharing)mask
+            };
+            var writer = new PacketWriter(stackalloc byte[PeerReadyPacket.WireSize + 1]);
+            packet.Serialize(ref writer);
+            if (appendByte) writer.WriteByte(0);
+
+            Assert.False(PeerReadyPacket.TryRead(writer.WrittenSpan, out _));
+        }
+
         [Fact]
         public void PacketHeader_SerializationRoundtrip_MaintainsAllFields()
         {

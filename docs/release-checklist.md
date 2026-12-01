@@ -2,7 +2,7 @@
 
 ## Current beta
 
-The current prerelease is [v4.0.4-beta.1](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.4-beta.1), built from [`2603463b5d4665e339057be6f660659256670d4e`](https://github.com/Nirok85/silksong-coop-mod/commit/2603463b5d4665e339057be6f660659256670d4e) with [protocol v15](protocol-v15.md). The release notes report preflight against Steam build 22479045 on Linux. Live Steam P2P, LAN/VPN and the full in-game matrix remain pending for this tagged beta.
+The current prerelease is [v4.0.4-beta.2](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.4-beta.2), built from [`6f3779c656b665e339057be6f660659256670d4e`](https://github.com/Nirok85/silksong-coop-mod/commit/6f3779c656b665e339057be6f660659256670d4e) with [protocol v15](protocol-v15.md). The release notes report preflight against Steam build 22479045 on Linux. Live Steam P2P, LAN/VPN and the full in-game matrix remain pending for this tagged beta.
 
 ## Pre-release
 
@@ -35,12 +35,12 @@ The current prerelease is [v4.0.4-beta.1](https://github.com/Nirok85/silksong-co
 - [ ] Core job green.
 - [ ] Stable tag CI passed, including **Mod build status** and the protected game-backed Mod job. A skipped job, offline runner or missing `silksong-stable` artifact blocks stable publication.
 - [ ] Both packaged DLLs have a ProductVersion with the exact stable tag SHA.
-- [ ] The CI build evidence records the exact tag SHA, configured Steam Build ID, runner platform, build and test outcomes, and checksum manifest hash. Runtime compatibility checks use the Unity game version.
+- [ ] The CI build evidence records the exact tag SHA, Steam Build ID matched against the installed Steam app manifest, CI run and attempt, runner platform, build and test outcomes, and checksum manifest hash. Runtime compatibility checks use the Unity game version.
 - [ ] No workflow scope issues (the workflow file needs a token with the `workflow` scope to push).
 
 ## Required stable release matrix
 
-Run each check on the three archives from the stable tag's CI artifact. Use disposable save copies. Record results in a copy of the [live evidence template](live-verification.example.json). Include both OS versions, the UTC time after CI packaged the archives, and the observed outcome for each relevant client. Mark a case `blocked` when equipment or accounts are missing. Every case requires `pass` to publish stable.
+Run each check on the three archives from the stable tag's CI artifact. Use disposable save copies. Record results in a copy of the [live evidence template](live-verification.example.json). Copy the CI run ID and attempt into the evidence. Include both OS versions, the UTC time after CI packaged the archives, and the observed outcome for each relevant client. Mark a case `blocked` when equipment or accounts are missing. Every case requires `pass` to publish stable.
 
 | Case | Expected observation |
 | --- | --- |
@@ -76,7 +76,7 @@ Run each check on the three archives from the stable tag's CI artifact. Use disp
 
 - [ ] Tag the tested commit SHA as `vX.Y.Z` for a stable release or
       `vX.Y.Z-beta.N` for a beta.
-- [ ] Run the [stable publisher](RELEASING.md#5-verify-the-live-scenarios-and-publish) with a successful tag CI run and completed live evidence. Confirm it attaches all three archives, the SHA-256 manifest and both evidence files.
+- [ ] Use the [protected Publish stable workflow](RELEASING.md#5-verify-the-live-scenarios-and-publish) from protected master with a successful tag CI run and completed live evidence. Confirm it attaches all three archives, the SHA-256 manifest and both evidence files.
 - [ ] For a beta, set `--prerelease --latest=false`. State the wire protocol, tested scenarios and pending live checks in the notes.
 - [ ] Announce breaking changes (Steam compares the full mod version).
 

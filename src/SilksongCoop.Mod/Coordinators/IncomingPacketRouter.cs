@@ -199,14 +199,12 @@ namespace SilksongCoop.Mod.Coordinators
                 switch (header.PacketId)
                 {
                     case PacketType.PeerReady:
-                        var ready = PeerReadyPacket.Deserialize(ref reader);
-                        if (reader.Remaining != 0 || ready.SaveInstance == Guid.Empty ||
-                            (ready.Sharing & ~SaveSharing.All) != 0 || header.ChannelId is not (NetworkChannels.Currency or NetworkChannels.World))
+                        if (!PeerReadyPacket.TryRead(span, out var ready))
                         {
                             _diagnosticsProvider()?.RecordRejected();
                             return;
                         }
-                        _handshakeCoordinator.HandlePeerReady(peer, ready.SaveInstance, ready.Sharing);
+                        _handshakeCoordinator.HandlePeerReady(peer, ready.SaveInstance, ready.Sharing, header.ChannelId);
                         break;
 
                     case PacketType.CatchUpComplete:
@@ -260,14 +258,30 @@ namespace SilksongCoop.Mod.Coordinators
                     case PacketType.VitalsSync:
                         var vitals = VitalsSyncPacket.Deserialize(ref reader);
                         if (reader.Remaining != 0 || !PacketValidator.ValidateVitalsSync(vitals)) { _diagnosticsProvider()?.RecordRejected(); return; }
-                        _vitalsSync.HandleVitalsPacket(peer, vitals, _handshakeCoordinator.CanShareWith(peer, SaveSharing.Inventory));
+                        _vitalsSync.HandleVitalsPacket(peer, vitals, _handshakeCoordinator.CanReceiveSharing(peer, SaveSharing.Inventory));
                         break;
 
                     case PacketType.CurrencySync:
-                        if (!_handshakeCoordinator.CanShareWith(peer, SaveSharing.Currency)) break;
+                        if (!_handshakeCoordinator.CanReceiveSharing(peer, SaveSharing.Currency)) break;
                         var currency = CurrencySyncPacket.Deserialize(ref reader);
                         if (reader.Remaining != 0 || !PacketValidator.ValidateCurrencySync(currency)) { _diagnosticsProvider()?.RecordRejected(); return; }
-                        _vitalsSync.HandleCurrencyPacket(peer, currency);
+                        var currencyResult = _vitalsSync.TryHandleCurrencyPacket(peer, currency);
+                        if (currencyResult == CurrencyApplyResult.Rejected)
+                        {
+                            _diagnosticsProvider()?.RecordRejected();
+                            return;
+                        }
+                        if (currencyResult == CurrencyApplyResult.Failed)
+                        {
+                            SilksongCoopPlugin.LogWarn("[IncomingPacketRouter] Currency update could not be applied locally; withholding receipt.");
+                            return;
+                        }
+                        if (currencyResult == CurrencyApplyResult.Deferred)
+                        {
+                            _vitalsSyncManagerProvider()?.DeferCurrencyReceipt(peer, currency.TransactionId,
+                                (failedPeer, txId) => _inventoryCoordinator.EnqueueCurrencyReceipt(failedPeer, txId));
+                            break;
+                        }
                         var transport = _activeTransportProvider();
                         if (transport == null || !PacketSender.SendTo(transport, peer, new CurrencyReceiptPacket
                         {
@@ -281,14 +295,14 @@ namespace SilksongCoop.Mod.Coordinators
                         break;
 
                     case PacketType.WalletSeed:
-                        if (!_handshakeCoordinator.CanShareWith(peer, SaveSharing.Currency)) break;
+                        if (!_handshakeCoordinator.CanReceiveSharing(peer, SaveSharing.Currency)) break;
                         var walletSeed = WalletSeedPacket.Deserialize(ref reader);
                         if (reader.Remaining != 0) { _diagnosticsProvider()?.RecordRejected(); return; }
                         _handshakeCoordinator.HandleWalletSeed(peer, walletSeed);
                         break;
 
                     case PacketType.CurrencyReceipt:
-                        if (!_handshakeCoordinator.CanShareWith(peer, SaveSharing.Currency)) break;
+                        if (!_handshakeCoordinator.CanReceiveSharing(peer, SaveSharing.Currency)) break;
                         reader.ReadHeader();
                         var receipt = reader.ReadGuid();
                         if (reader.Remaining != 0 || receipt == Guid.Empty) { _diagnosticsProvider()?.RecordRejected(); return; }
@@ -375,7 +389,7 @@ namespace SilksongCoop.Mod.Coordinators
                         break;
 
                     case PacketType.QuestState:
-                        if (!_handshakeCoordinator.CanShareWith(peer, SaveSharing.QuestFlags)) break;
+                        if (!_handshakeCoordinator.CanReceiveSharing(peer, SaveSharing.QuestFlags)) break;
                         QuestStatePacket questState;
                         try { questState = QuestStatePacket.Deserialize(ref reader); }
                         catch (FormatException) { _diagnosticsProvider()?.RecordRejected(); return; }
@@ -384,7 +398,7 @@ namespace SilksongCoop.Mod.Coordinators
                         break;
 
                     case PacketType.ItemUnlockSync:
-                        if (!_handshakeCoordinator.CanShareWith(peer, SaveSharing.Inventory)) break;
+                        if (!_handshakeCoordinator.CanReceiveSharing(peer, SaveSharing.Inventory)) break;
                         var item = ItemUnlockPacket.Deserialize(ref reader);
                         if (reader.Remaining != 0 || !PacketValidator.ValidateItemUnlock(item)) { _diagnosticsProvider()?.RecordRejected(); return; }
                         _inventoryCoordinator.ProcessRemoteUnlock(peer, item);

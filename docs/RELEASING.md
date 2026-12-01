@@ -15,7 +15,7 @@ for the exact artifacts that were released.
 | `gh` authenticated | `gh auth status` |
 | .NET SDK 8 (also used for `netstandard2.1`) | `dotnet --version` |
 | PowerShell 7.2 or newer, including for the Bash wrapper | `pwsh --version` |
-| Python 3.11 or newer for stable publication | `python3 --version` |
+| Python 3.11 or newer for local stable verification | `python3 --version` |
 | Silksong installed (for the game's managed DLLs) | see `ManagedDir` below |
 
 `git` authenticates through `gh`:
@@ -24,7 +24,7 @@ for the exact artifacts that were released.
 git config --global credential.https://github.com.helper '!gh auth git-credential'
 ```
 
-The token must have **Contents: Read and write**. It must *additionally* have
+Use a token with **Contents: Read and write** for authorized source or tag pushes. It must additionally have
 **Workflows: Read and write** if the release touches `.github/workflows/` —
 otherwise the push is rejected with
 `refusing to allow a Personal Access Token to create or update workflow ...`.
@@ -53,8 +53,8 @@ produces archives whose filenames disagree with the plugin version reported in
 | `src/SilksongCoop.Mod/SilksongCoop.Mod.csproj` | `<Version>`, `<AssemblyVersion>`, `<FileVersion>` |
 | `src/SilksongCoop.Core/SilksongCoop.Core.csproj` | `<Version>`, `<AssemblyVersion>`, `<FileVersion>` |
 | `src/SilksongCoop.Mod/SilksongCoopPlugin.cs` | `public const string PluginVersion` |
-| `CHANGELOG.md` | new `## [x.y.z] - YYYY-MM-DD` section |
-| `README.md`, `README.ru.md` | candidate version and archive name before release, published badge and download link when releasing |
+| `CHANGELOG.md` | new `## [X.Y.Z] - YYYY-MM-DD` or `## [X.Y.Z-beta.N] - YYYY-MM-DD` section |
+| `README.md`, `README.ru.md` | stable, beta and development rows, with the current public beta badge and download link |
 | `ROADMAP.md`, `docs/README.md`, `docs/game-compatibility.md` | published release and development version |
 
 `scripts/package-release.ps1` substitutes `__VERSION__` in
@@ -172,23 +172,30 @@ Wait for the required `Build and Test` workflow on the stable tag. Its protected
 
 ## 5. Verify the live scenarios and publish
 
-Download the CI artifact by its run ID. Use these archives for the [manual release matrix](release-checklist.md#required-stable-release-matrix). Record the same tag, commit, Steam build ID and checksum-manifest SHA-256 from `build-evidence.json`. Record the UTC timestamp, operating systems and observations for each check.
+Download the CI artifact by its run ID. Use these archives for the [manual release matrix](release-checklist.md#required-stable-release-matrix). Copy the tag, commit, Steam Build ID, run ID and attempt, and checksum-manifest SHA-256 from `build-evidence.json` into the [live evidence template](live-verification.example.json). Record the UTC timestamp, operating systems and observations for each check after CI packages the archives.
 
 ```bash
 gh run download RUN_ID --name silksong-stable --dir dist/stable-candidate
 ```
 
-[Use the evidence template](live-verification.example.json) to record results. An incomplete, blocked or failed check blocks stable publication. The stable release command requires Python 3.11+ and an authenticated GitHub CLI. It verifies the tag, CI results, archive hashes and live evidence before creating the release.
+The **Publish stable** workflow runs on protected `master` in the `silksong-stable-release` environment. Configure the repository environment for `master` only with independent reviewers and prevent self-review. Protect `master` and stable tags and restrict Contents write access, including tokens and installed apps. Enable GitHub release immutability for future stable artifacts. Users who retain direct Contents write permissions can create releases through GitHub UI or API. Repository code cannot enforce its evidence rules on those actions.
+
+Dispatch with the exact stable tag, successful tag CI run ID and completed evidence JSON. The workflow takes release notes from the tagged CHANGELOG entry and verifies the CI attempt, protected game-backed job, exact archive contents, DLL commit, and live matrix before publishing.
+
+```bash
+gh workflow run publish-stable.yml --ref master \
+  -f tag=vX.Y.Z -f build_run=RUN_ID -F live_evidence=@dist/live-verification.json
+```
+
+For verification without publication, use Python 3.11 or newer, PowerShell and an authenticated GitHub CLI with read access. Check out the stable source version and supply its generated release notes.
 
 ```bash
 pwsh ./scripts/release-notes.ps1 -Version X.Y.Z -OutputPath dist/X.Y.Z/release-notes.md
 python3 scripts/publish-stable.py vX.Y.Z --run RUN_ID --smoke dist/live-verification.json \
-  --notes dist/X.Y.Z/release-notes.md --publish
+  --notes dist/X.Y.Z/release-notes.md
 ```
 
-Omit `--publish` to verify without creating the release. Publish the exact CI archives. The publisher attaches the build and live evidence to the release. GitHub owner access can create releases outside this command. Restrict release permissions and protect the `v*` tags to keep the repository's release process enforceable.
-
-Beta releases use a tag such as `vX.Y.Z-beta.1` and the GitHub prerelease flag. Pin the version, commit, hashes and actual verification coverage in the notes. Use the same numeric version `X.Y.Z` in plugin metadata and the ZIP names. Keep the stable release marked Latest.
+Beta releases use a tag such as `vX.Y.Z-beta.1` and `gh release create --verify-tag --prerelease --latest=false`. Generate notes from the exact beta changelog heading, for example `-Version X.Y.Z-beta.1`. Record the commit, protocol, hashes and pending live checks. Use the same numeric version `X.Y.Z` in plugin metadata and the ZIP names.
 
 ## 6. Post-release checks
 

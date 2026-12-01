@@ -1,6 +1,6 @@
 # Hollow Knight: Silksong — кооперативный мод
 
-![Версия](https://img.shields.io/badge/Beta-4.0.4--beta.1-orange)
+![Версия](https://img.shields.io/badge/Beta-4.0.4--beta.2-orange)
 [![Core and Mod CI status](https://github.com/Nirok85/silksong-coop-mod/actions/workflows/ci.yml/badge.svg)](https://github.com/Nirok85/silksong-coop-mod/actions/workflows/ci.yml)
 
 [English version](README.md)
@@ -9,21 +9,21 @@
 
 ## Совместимость и статус проверок
 
-Установите один выпуск мода у всех участников. При подключении сверяются протокол и версия игры Unity (`Application.version`). Steam также сверяет версию мода. Steam Build ID записывается для диагностики и записывается при сборке стабильного релиза в CI. Прямой UDP рассчитан на двоих. Сессии Steam на троих и более экспериментальны. Проверенные ОС и транспорты указаны в [таблице проверок](README.md#verification-by-layer).
+Установите один выпуск мода у всех участников. При подключении сверяются протокол и версия игры Unity (`Application.version`). Steam также сверяет версию мода. Steam Build ID записывается для диагностики и проверяется при сборке стабильного релиза в CI. Прямой UDP рассчитан на двоих. Сессии Steam на троих и более экспериментальны. Проверенные ОС и транспорты указаны в [таблице проверок](README.md#verification-by-layer).
 
 | Канал | Версия | Протокол | Архивы |
 | --- | --- | --- | --- |
 | Стабильный | v4.0.1 · `3df307fa0393` | [v12](docs/protocol-v12.md) | [Стабильный релиз](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.1) |
-| Бета | v4.0.4-beta.1 · `2603463b5d46` | [v15](docs/protocol-v15.md) | [Бета-релиз](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.4-beta.1) |
+| Бета | v4.0.4-beta.2 · `6f3779c656b6` | [v15](docs/protocol-v15.md) | [Бета-релиз](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.4-beta.2) |
 | Разработка | **4.0.4** | [v15](docs/protocol-v15.md) | Собирается из текущих исходников как `SilksongCoop_v4.0.4.zip` |
 
-Меняйте версию мода у всех участников одновременно. Для отката установите одну и ту же прежнюю версию у всех игроков и при необходимости восстановите соответствующую копию сохранения.
+Меняйте версию мода у всех участников одновременно. В протоколе v15 коды комнаты `SK-` криптографически привязаны к `"SilksongCoop-Session-v15"`, поэтому при откате установите одну и ту же прежнюю версию у всех игроков, сгенерируйте новые коды комнаты под неё и при необходимости восстановите соответствующую копию сохранения. **Ограничение выпуска:** публикация новых beta и stable-тегов заблокирована до закрытия всех находок P0, прохождения CI и полного двухклиентского прогона живой матрицы Unity с проверкой через [docs/audit-2026-12-01.md](docs/audit-2026-12-01.md) и [`scripts/verify-live-evidence.py`](scripts/verify-live-evidence.py).
 
-[Актуальные проверки по слоям и коммитам](README.md#verification-by-layer) охватывают Core, адаптеры, сборку Mod, игровые сессии и установку.
+Проверка разделена на три слоя: **Headless** (`SilksongCoop.Tests`, `Soak`), **Adapter + Bindings** (`RuntimeChecks`, `ModSourceChecks`, `WalletPumpChecks`, `SolSessionChecks`, `BindingCheck` против DLL Steam build `22479045`) и **Live Unity** (двухсторонняя матрица `live-verification.json`). [Актуальные проверки по слоям и коммитам](README.md#verification-by-layer) и [реестр аудита](docs/audit-2026-12-01.md).
 
 ## Установка и обновление
 
-Имена архивов ниже относятся к стабильной версии. Для беты скачайте архив нужного типа со [страницы v4.0.4-beta.1](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.4-beta.1). Собирайте текущие исходники по [руководству](docs/RELEASING.md).
+Имена архивов ниже относятся к стабильной версии. Для беты скачайте архив нужного типа со [страницы v4.0.4-beta.2](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.4-beta.2). Собирайте текущие исходники по [руководству](docs/RELEASING.md).
 
 - **Windows x64 (полный пакет):** Закройте игру и распакуйте `SilksongCoop_v4.0.1.zip` в каталог установки игры. Пакет уже содержит BepInEx 5.4.21. Файл `winhttp.dll` должен находиться рядом с исполняемым файлом игры.
 - **Если BepInEx 5.4.x уже установлен:** Скачайте `SilksongCoop_v4.0.1_plugin-only.zip` и поместите обе DLL мода в папку `BepInEx/plugins/SilksongCoop/`. На Linux и macOS используйте загрузчик BepInEx для своей платформы.

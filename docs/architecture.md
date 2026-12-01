@@ -61,6 +61,15 @@ experimental full-mesh path; see `docs/multiplayer-3plus-analysis.md`.
   The wallet can replay unconfirmed transactions after a same-save reconnect.
   See [reconnect and resync](reconnect-and-resync.md).
 
+## Reliable Delivery, Monotonic Clocks & Connection History
+
+- **Transport queues & overflow**:
+  - UDP (`LiteNetLibTransport`) bounds outgoing reliable packets to `MaxReliableQueueSize` (1024) and in-flight unacknowledged reliable packets to `MaxUnacknowledgedPackets` (512). Exhausting the reliable queue triggers disconnect rather than silently dropping `ReliableOrdered` frames, and failed `SendImmediate` retries leave items at the head of `_reliableQueue` (`Peek` before `Dequeue`) to preserve ordering.
+  - Steam (`SteamP2PTransport.Delivery`) keeps per-peer reliable outboxes bounded (`MaxReliableQueueSize = 1024`) and fails only the stalled peer when its reliable queue overflows.
+  - Deduplication & replay protection: UDP inbound sequence windows keep bounded per-peer replay bitsets (`MaxUnackedPackets = 256` per channel); core transaction dedup uses bounded FIFO + monotonic per-sender sequences (e.g., `VitalsSyncService` keeps 500 transaction GUIDs plus per-peer sequence watermarks).
+- **Clock sources**: Protocol/transport timers (`NetworkClock`, `LiteNetLibTransport`, `SteamP2PTransport`, `RateLimiter`) use monotonic `Stopwatch` ticks; Unity gameplay/coordinator retry & heartbeat timers use `Time.unscaledTime` (with wall-clock UTC `DesyncRoundSchedule` used only to pick shared peer round windows).
+- **Connection history**: Opt-in via `SaveConnectionHistory = false` (default off). When enabled, stores up to 5 non-secret `IP:port`/hostname/Steam lobby ID entries (<= 128 chars) under `PlayerPrefs` key `SilksongCoop.RecentConnections`. Decodable room codes and `SK-` prefixed secrets are never written or parsed back; toggling `SaveConnectionHistory = false` deletes `PlayerPrefs` immediately (leaving only in-memory session entries), and clicking **Clear History** clears both memory and the `PlayerPrefs` key.
+
 ## Logging
 
 `CoopLog` (Core) exposes `Debug/Info/Warn/Error`. The plugin implements `ICoopLogger`

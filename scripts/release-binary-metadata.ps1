@@ -16,6 +16,9 @@ function Assert-ReleaseBinary([string]$DllPath, [string]$PdbPath, [string]$Versi
             if ($versions.FileVersion -ne $expected) {
                 throw "$name FileVersion is '$($versions.FileVersion)', expected '$expected'"
             }
+            if ($versions.ProductVersion -cnotmatch ('^' + [regex]::Escape($Version) + '(?:\+[0-9a-f]{40})?$')) {
+                throw "$name ProductVersion '$($versions.ProductVersion)' does not identify version '$Version'"
+            }
             if ($ExpectedCommit -and $versions.ProductVersion -cne "$Version+$ExpectedCommit") {
                 throw "$name ProductVersion '$($versions.ProductVersion)' does not identify commit '$ExpectedCommit'"
             }

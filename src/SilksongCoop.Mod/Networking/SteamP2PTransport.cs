@@ -801,7 +801,7 @@ namespace SilksongCoop.Mod.Networking
         /// </summary>
         public void PollEvents()
         {
-            if (!IsSteamAvailable) return;
+            if (_disposed || !IsSteamAvailable) return;
 
             // 1. Process Steam callbacks
             try
@@ -1025,6 +1025,13 @@ namespace SilksongCoop.Mod.Networking
                                 continue;
                             }
 
+                            if (_lobbyId == CSteamID.Nil)
+                            {
+                                Logger?.LogWarning($"[Steam] Dropped packet from {remoteId.m_SteamID} outside an active lobby");
+                                try { SteamNetworking.CloseP2PSessionWithUser(remoteId); } catch { /* best-effort */ }
+                                continue;
+                            }
+
                             // Fix: Validate that packets are from the expected remote peer
                             // BEFORE interpreting their payload. A packet from another
                             // lobby member must not be able to disconnect the real peer.
@@ -1106,7 +1113,16 @@ namespace SilksongCoop.Mod.Networking
                             if (_remoteSteamId == remoteId)
                             {
                                 if (!_peerConnectNotified)
+                                {
+                                    if (!IsLobbyMember(remoteId))
+                                    {
+                                        Logger?.LogWarning($"[Steam] Rejected handshake completion from non-lobby peer {remoteId.m_SteamID}");
+                                        try { SteamNetworking.CloseP2PSessionWithUser(remoteId); } catch { /* best-effort */ }
+                                        NotifyPeerDisconnected(DisconnectReason.ConnectionFailed);
+                                        continue;
+                                    }
                                     NotifyPeerConnected(remoteId);
+                                }
 
                                 // Any authenticated traffic proves the peer is alive; do not
                                 // require the RTT probe specifically to succeed.
@@ -1116,7 +1132,16 @@ namespace SilksongCoop.Mod.Networking
                             {
                                 additionalPeer.LastSeenMs = NowMs();
                                 if (!additionalPeer.Notified)
+                                {
+                                    if (!IsLobbyMember(remoteId))
+                                    {
+                                        Logger?.LogWarning($"[Steam] Rejected additional peer outside lobby: {remoteId.m_SteamID}");
+                                        try { SteamNetworking.CloseP2PSessionWithUser(remoteId); } catch { /* best-effort */ }
+                                        NotifyAdditionalPeerDisconnected(remoteId, DisconnectReason.ConnectionFailed);
+                                        continue;
+                                    }
                                     NotifyAdditionalPeerConnected(remoteId);
+                                }
                             }
 
                             // Capture buffer reference to avoid aliasing if buffer is resized.

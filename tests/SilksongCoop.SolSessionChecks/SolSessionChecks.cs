@@ -16,6 +16,9 @@ FailedBindEndsExactlyOnce();
 LobbyAndPeerReadinessAreDifferent();
 RoomCodeSurvivesRealUdpReconnect();
 DirectHostAcceptsResolvedIpv4();
+PublicUdpRequiresSecretAndRejectsUnauthenticated();
+IncompatibleGameVersionRejectedBeforeReady();
+StaleCallbacksAcrossTransportsPreserveActiveSession();
 SolReviveChecks.Run();
 Console.WriteLine("SolSessionChecks: session and revive checks passed.");
 
@@ -180,6 +183,111 @@ static void DirectHostAcceptsResolvedIpv4()
     }, host.Udp, guest.Udp);
 }
 
+static void PublicUdpRequiresSecretAndRejectsUnauthenticated()
+{
+    using var host = new Fixture();
+    int port;
+    using (var reservation = ReservePort()) port = ((IPEndPoint)reservation.LocalEndPoint!).Port;
+
+    var rejectedPublic = host.Service.HostUdp(port, IPAddress.Parse("203.0.113.10"), requireRoomCode: false);
+    Require(rejectedPublic.Stage == SessionAttemptStage.Failed && host.Udp.BoundPort == 0,
+        "Public UDP hosting without a secret room code must be rejected.");
+
+    var publicSecret = host.Service.HostUdp(port, IPAddress.Parse("203.0.113.10"), requireRoomCode: true);
+    Require(publicSecret.Stage == SessionAttemptStage.Hosting &&
+        RoomCodeCodec.TryDecode(publicSecret.Address, out _, out int decodedPort) && decodedPort == port &&
+        host.Udp.RequireRoomCode,
+        "Public UDP hosting with secret must succeed and enforce RequireRoomCode.");
+
+    host.Service.Disconnect();
+    using (var reservation = ReservePort()) port = ((IPEndPoint)reservation.LocalEndPoint!).Port;
+    var hosted = host.Service.HostUdp(port, IPAddress.Loopback, requireRoomCode: true);
+    Require(hosted.Stage == SessionAttemptStage.Hosting && host.Udp.RequireRoomCode, "Host did not open secret room.");
+
+    // Direct IP without room code must be rejected before Connected/Ready.
+    using var unauthGuest = new Fixture();
+    unauthGuest.Service.JoinUdp($"127.0.0.1:{port}");
+    for (int i = 0; i < 15; i++)
+    {
+        host.Udp.PollEvents();
+        unauthGuest.Udp.PollEvents();
+        Thread.Sleep(5);
+    }
+    Require(!host.Udp.IsConnected && !unauthGuest.Udp.IsConnected &&
+        host.State.Status == SessionStatus.Hosting,
+        "Unauthenticated direct-IP join must be rejected before Ready when room code is required.");
+
+    // Wrong secret must also be rejected.
+    using var wrongSecretGuest = new Fixture();
+    wrongSecretGuest.Service.JoinUdp(RoomCodeCodec.EncodeWithSecret(IPAddress.Loopback, port));
+    for (int i = 0; i < 15; i++)
+    {
+        host.Udp.PollEvents();
+        wrongSecretGuest.Udp.PollEvents();
+        Thread.Sleep(5);
+    }
+    Require(!host.Udp.IsConnected && !wrongSecretGuest.Udp.IsConnected,
+        "Wrong room-code secret must be rejected before Ready.");
+}
+
+static void IncompatibleGameVersionRejectedBeforeReady()
+{
+    using var host = new Fixture(gameVersion: "1.0.30000");
+    using var wrongGameGuest = new Fixture(gameVersion: "1.0.29999");
+    int port;
+    using (var reservation = ReservePort()) port = ((IPEndPoint)reservation.LocalEndPoint!).Port;
+    var hosted = host.Service.HostUdp(port, IPAddress.Loopback, requireRoomCode: true);
+    wrongGameGuest.Service.JoinUdp(hosted.Address!);
+    for (int i = 0; i < 15; i++)
+    {
+        host.Udp.PollEvents();
+        wrongGameGuest.Udp.PollEvents();
+        Thread.Sleep(5);
+    }
+    Require(!host.Udp.IsConnected && !wrongGameGuest.Udp.IsConnected &&
+        host.State.Status == SessionStatus.Hosting,
+        "Incompatible game version must be rejected before Connected/Ready.");
+}
+
+static void StaleCallbacksAcrossTransportsPreserveActiveSession()
+{
+    var dns = new TaskCompletionSource<IPEndPoint>();
+    using var fixture = new Fixture(_ => dns.Task);
+
+    // Active Steam session must survive a failed UDP DNS resolution and stay responsive.
+    var steamAttempt = fixture.Service.HostSteam();
+    fixture.Service.OnSteamLobbyCreated(fixture.Steam, fixture.Steam.SessionGeneration, 777);
+    fixture.State.SetConnected(new NetworkPeerId(99), SessionRole.Host);
+    Require(fixture.State.Status == SessionStatus.Connected, "Steam did not reach connected state.");
+
+    var udpProbe = fixture.Service.JoinUdp("stale.invalid");
+    Require(udpProbe.Stage == SessionAttemptStage.ResolvingAddress, "UDP probe did not enter resolution.");
+    dns.SetException(new SocketException((int)SocketError.HostNotFound));
+    fixture.Service.Update();
+    Require(fixture.Service.CurrentAttempt.Stage == SessionAttemptStage.Failed &&
+        fixture.State.Status == SessionStatus.Connected && fixture.Plugin.CleanupCalls == 0,
+        "Failed UDP resolution disturbed active Steam session.");
+
+    // Active Steam session's transport must still be able to end cleanly after a failed UDP probe.
+    fixture.State.SetDisconnected(DisconnectReason.Timeout);
+    fixture.Service.OnTransportEnded(fixture.Steam, DisconnectReason.Timeout, stillHosting: false);
+    Require(fixture.Service.CurrentAttempt.Stage == SessionAttemptStage.Failed,
+        "Steam transport end was not tracked.");
+
+    // Switch to UDP, then verify stale Steam callbacks cannot end or hijack the UDP session.
+    int port;
+    using (var reservation = ReservePort()) port = ((IPEndPoint)reservation.LocalEndPoint!).Port;
+    int staleGen = fixture.Steam.SessionGeneration;
+    var udpHosted = fixture.Service.HostUdp(port, IPAddress.Loopback, requireRoomCode: true);
+    Require(udpHosted.Stage == SessionAttemptStage.Hosting, "UDP host did not start.");
+    fixture.Service.OnSteamLobbyCreated(fixture.Steam, staleGen, 888);
+    fixture.Service.OnTransportEnded(fixture.Steam, DisconnectReason.ConnectionFailed, stillHosting: false);
+    Require(fixture.State.Status == SessionStatus.Hosting &&
+        fixture.Service.CurrentAttempt.Id == udpHosted.Id &&
+        fixture.Service.CurrentAttempt.Stage == SessionAttemptStage.Hosting,
+        "Stale Steam callbacks closed or altered the active UDP session.");
+}
+
 static Socket ReservePort()
 {
     var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
@@ -207,14 +315,15 @@ static void Require(bool condition, string error)
 
 sealed class Fixture : IDisposable
 {
-    public LiteNetLibTransport Udp { get; } = new();
+    public LiteNetLibTransport Udp { get; }
     public SteamP2PTransport Steam { get; } = new();
     public SilksongCoopPlugin Plugin { get; } = new();
     public CoopSessionState State { get; } = new();
     public SessionService Service { get; }
 
-    public Fixture(Func<UdpJoinTarget, Task<IPEndPoint>>? resolve = null)
+    public Fixture(Func<UdpJoinTarget, Task<IPEndPoint>>? resolve = null, string? gameVersion = null)
     {
+        Udp = new LiteNetLibTransport(1, "Player", gameVersion);
         var transports = new TransportService(Udp, Steam);
         Service = new SessionService(new EventBus(), transports, Plugin, State, resolve ?? (target => target.ResolveAsync()));
         Udp.OnPeerConnected += peer => State.SetConnected(peer, Udp.IsHost ? SessionRole.Host : SessionRole.Client);

@@ -24,7 +24,7 @@ namespace SilksongCoop.Mod.Coordinators
         private readonly Func<INetworkDiagnostics?> _diagnosticsProvider;
 
         private readonly Queue<(NetworkPeerId Peer, ItemUnlockPacket Packet, float Deadline)> _inventoryRetries = new();
-        private readonly HashSet<(NetworkPeerId, Guid)> _inventoryRetryIds = new();
+        private readonly HashSet<(NetworkPeerId Peer, Guid TransactionId)> _inventoryRetryIds = new();
         private readonly Queue<(NetworkPeerId Peer, Guid TransactionId, float Deadline)> _pendingCurrencyReceipts = new();
         private readonly HashSet<(NetworkPeerId, Guid)> _pendingCurrencyReceiptIds = new();
         private const int MaxPendingCurrencyReceipts = 4096;
@@ -75,7 +75,10 @@ namespace SilksongCoop.Mod.Coordinators
         public bool TryApplyRemoteItemUnlock(string itemId, ItemCategory category)
             => ApplyRemoteItemUnlockWithResult(itemId, category) != UnlockResult.Retry;
 
-        public UnlockResult ApplyRemoteItemUnlockWithResult(string itemId, ItemCategory category)
+        public UnlockResult ApplyRemoteItemUnlockWithResult(string itemId, ItemCategory category) =>
+            ApplyRemoteItemUnlockWithResult(default, itemId, category);
+
+        public UnlockResult ApplyRemoteItemUnlockWithResult(NetworkPeerId peer, string itemId, ItemCategory category)
         {
             if (string.IsNullOrEmpty(itemId))
             {
@@ -94,7 +97,7 @@ namespace SilksongCoop.Mod.Coordinators
                         return UnlockResult.Retry;
                     }
 
-                    var fragmentResult = ApplyFragmentProgress(playerData, itemId, category);
+                    var fragmentResult = ApplyFragmentProgress(peer, playerData, itemId, category);
                     if (fragmentResult.HasValue) return fragmentResult.Value;
                     bool catalogReady = ToolItemManager.Instance != null;
 
@@ -165,7 +168,7 @@ namespace SilksongCoop.Mod.Coordinators
                 return;
             }
             _inventoryRetryIds.Add(key);
-            _inventoryRetries.Enqueue((peer, packet, Time.realtimeSinceStartup + 30f));
+            _inventoryRetries.Enqueue((peer, packet, Time.unscaledTime + 30f));
         }
 
         private static bool ContainsPeer(IReadOnlyList<NetworkPeerId>? peers, NetworkPeerId peer)
@@ -174,6 +177,15 @@ namespace SilksongCoop.Mod.Coordinators
             for (int i = 0; i < peers.Count; i++)
             {
                 if (peers[i] == peer) return true;
+            }
+            return false;
+        }
+
+        internal bool HasPendingInventoryApplications(NetworkPeerId peer)
+        {
+            foreach (var pending in _inventoryRetryIds)
+            {
+                if (pending.Peer == peer) return true;
             }
             return false;
         }
@@ -191,7 +203,7 @@ namespace SilksongCoop.Mod.Coordinators
                     _inventoryRetryIds.Remove((item.Peer, item.Packet.TransactionId));
                     continue;
                 }
-                if (Time.realtimeSinceStartup >= item.Deadline)
+                if (Time.unscaledTime >= item.Deadline)
                 {
                     SilksongCoopPlugin.LogWarn("[InventoryCoordinator] Inventory apply failed for 30 seconds; reconnect after the game is ready.");
                     ClearInventoryRetries();
@@ -211,7 +223,7 @@ namespace SilksongCoop.Mod.Coordinators
                 return;
             }
             _pendingCurrencyReceiptIds.Add((peer, transactionId));
-            _pendingCurrencyReceipts.Enqueue((peer, transactionId, Time.realtimeSinceStartup + 30f));
+            _pendingCurrencyReceipts.Enqueue((peer, transactionId, Time.unscaledTime + 30f));
         }
 
         private void PumpCurrencyReceipts()
@@ -236,7 +248,7 @@ namespace SilksongCoop.Mod.Coordinators
                 {
                     continue;
                 }
-                if (Time.realtimeSinceStartup < item.Deadline)
+                if (Time.unscaledTime < item.Deadline)
                 {
                     _pendingCurrencyReceiptIds.Add((item.Peer, item.TransactionId));
                     _pendingCurrencyReceipts.Enqueue(item);
@@ -267,6 +279,14 @@ namespace SilksongCoop.Mod.Coordinators
         internal void RemovePeer(NetworkPeerId peer)
         {
             _fragmentPeers.Remove(peer);
+            _peerUnkeyedBaselines.Remove((peer, true));
+            _peerUnkeyedBaselines.Remove((peer, false));
+            for (int remaining = _inventoryRetries.Count; remaining > 0; remaining--)
+            {
+                var item = _inventoryRetries.Dequeue();
+                if (item.Peer == peer) _inventoryRetryIds.Remove((peer, item.Packet.TransactionId));
+                else _inventoryRetries.Enqueue(item);
+            }
             for (int remaining = _pendingCurrencyReceipts.Count; remaining > 0; remaining--)
             {
                 var item = _pendingCurrencyReceipts.Dequeue();

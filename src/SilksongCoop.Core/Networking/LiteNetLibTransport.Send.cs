@@ -95,7 +95,7 @@ namespace SilksongCoop.Core.Networking
 
                     // Throttle: a saturated link would otherwise write one line per packet
                     // per frame and drown the log.
-                    long now = Environment.TickCount;
+                    long now = GetTimestampMs();
                     if (unchecked(now - _lastBacklogWarningMs) >= 1000)
                     {
                         _lastBacklogWarningMs = now;
@@ -371,13 +371,13 @@ namespace SilksongCoop.Core.Networking
 
                     while (_reliableQueue.Count > 0 && _unacknowledged.Count < MaxUnacknowledgedPackets)
                     {
-                        var item = _reliableQueue.Dequeue();
+                        var item = _reliableQueue.Peek();
                         if (!SendImmediate(item.Peer, item.Data, 0, item.Data.Length, item.Method, item.Channel))
                         {
-                            // Send failed; keep the item for a later retry instead of dropping it.
-                            _reliableQueue.Enqueue(item);
+                            // Send failed; keep the item at the head of the FIFO queue so ReliableOrdered packets remain in order.
                             break;
                         }
+                        _reliableQueue.Dequeue();
                     }
 
                     // 3. Heartbeat ping

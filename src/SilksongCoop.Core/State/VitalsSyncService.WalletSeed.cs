@@ -69,6 +69,20 @@ namespace SilksongCoop.Core.State
                         seed.IncludesPickup(packet.Currency, packet.PickupKey)) continue;
                     if (packet.Currency == CurrencyType.Rosaries) r += packet.DeltaAmount; else s += packet.DeltaAmount;
                 }
+                int nextRosaries = (int)Math.Clamp(r, int.MinValue, PacketValidator.MaxReasonableCurrency);
+                int nextShards = (int)Math.Clamp(s, int.MinValue, PacketValidator.MaxReasonableCurrency);
+                var writer = LocalCurrencyWriter;
+                CurrencyWriteStatus rosaryWrite = CurrencyWriteStatus.Applied;
+                CurrencyWriteStatus shardWrite = CurrencyWriteStatus.Applied;
+                if (writer != null)
+                {
+                    rosaryWrite = writer(CurrencyType.Rosaries, Math.Max(0, nextRosaries));
+                    if (rosaryWrite == CurrencyWriteStatus.Failed)
+                        throw new InvalidOperationException("Local save write failed while applying wallet seed rosaries.");
+                    shardWrite = writer(CurrencyType.ShellShards, Math.Max(0, nextShards));
+                    if (shardWrite == CurrencyWriteStatus.Failed)
+                        throw new InvalidOperationException("Local save write failed while applying wallet seed shards.");
+                }
                 foreach (var mark in seed.Watermarks ?? Array.Empty<WalletSeedWatermark>())
                 {
                     var peer = new NetworkPeerId(mark.Peer);
@@ -83,14 +97,16 @@ namespace SilksongCoop.Core.State
                 }
                 foreach (var pickup in seed.CreditedPickups ?? Array.Empty<WalletSeedPickup>())
                     if (!IsPickupAlreadyClaimed(pickup.Currency, pickup.Key)) TrackClaimedPickup(pickup.Currency, pickup.Key, 0f, 0f);
-                _sharedRosaries = (int)Math.Clamp(r, int.MinValue, PacketValidator.MaxReasonableCurrency);
-                _sharedShellShards = (int)Math.Clamp(s, int.MinValue, PacketValidator.MaxReasonableCurrency);
+                _sharedRosaries = nextRosaries;
+                _sharedShellShards = nextShards;
                 _seedTransactions.Clear();
                 _collectingWalletSeed = false;
                 _seededCurrencies.Add(CurrencyType.Rosaries);
                 _seededCurrencies.Add(CurrencyType.ShellShards);
                 _activeCurrencies.Add(CurrencyType.Rosaries);
                 _activeCurrencies.Add(CurrencyType.ShellShards);
+                if (writer != null && rosaryWrite == CurrencyWriteStatus.Applied && shardWrite == CurrencyWriteStatus.Applied)
+                    return;
             }
             OnSharedCurrencyChanged?.Invoke(CurrencyType.Rosaries, 0, SharedRosaries);
             OnSharedCurrencyChanged?.Invoke(CurrencyType.ShellShards, 0, SharedShellShards);

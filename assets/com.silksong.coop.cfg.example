@@ -80,7 +80,7 @@ MaxReconnectAttempts = 5
 ## Default value: 2
 SteamMaxPlayers = 2
 
-## Persist non-secret connection targets in PlayerPrefs
+## Persist up to 5 recent non-secret IP:port addresses or Steam lobby IDs in PlayerPrefs (SilksongCoop.RecentConnections); clearable via Menu -> Clear History or by disabling this option (SK- room codes are never stored)
 ## Setting type: Boolean
 ## Default value: false
 SaveConnectionHistory = false

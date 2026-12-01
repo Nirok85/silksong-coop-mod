@@ -114,6 +114,13 @@ jobs:
             exit 1
           fi
 
+      - name: Verify audit registry and live-evidence gate script
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f docs/audit-2026-12-01.md
+          python3 -m unittest scripts/test_verify_live_evidence.py -v
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -171,7 +178,7 @@ jobs:
     # Only the protected master branch and release tags may execute on the persistent
     # game runner. Keep the job opt-in until a Silksong runner is registered. Otherwise
     # every push queues indefinitely and leaves a pending deployment in GitHub.
-    if: vars.SILKSONG_MOD_RUNNER_ENABLED == 'true' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')) && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: vars.SILKSONG_MOD_RUNNER_ENABLED == 'true' && github.ref_protected && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')) && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: [self-hosted, linux, silksong]
     timeout-minutes: 30
     environment: silksong-mod-build
@@ -240,13 +247,35 @@ jobs:
           if ($env:SILKSONG_GAME_BUILD -notmatch '^[1-9]\d*$') {
             throw 'Set SILKSONG_GAME_BUILD to the Steam build ID installed on the runner.'
           }
+          $head = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA) {
+            throw 'The checkout does not match the stable tag commit.'
+          }
+          $changes = git status --porcelain
+          if ($LASTEXITCODE -ne 0 -or $changes) {
+            throw 'Package only a clean stable tag commit.'
+          }
+          ./scripts/release-notes.ps1 -Version $version | Out-Null
+          $steamManifest = Join-Path $env:ManagedDir '../../../../appmanifest_1030300.acf'
+          $installed = [regex]::Match((Get-Content -LiteralPath $steamManifest -Raw), '(?m)^\s*"buildid"\s+"([1-9]\d*)"\s*$')
+          if (-not $installed.Success -or $installed.Groups[1].Value -cne $env:SILKSONG_GAME_BUILD) {
+            throw 'The installed Silksong Steam Build ID differs from SILKSONG_GAME_BUILD.'
+          }
           $dist = Join-Path $env:RUNNER_TEMP "silksong-stable-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           ./scripts/package-release.ps1 -NoRestore -OutputDir $dist
           ./scripts/verify-artifacts.ps1 -Version $version -Directory $dist -ExpectedCommit $env:GITHUB_SHA
+          $bindingReport = Join-Path $dist 'binding-report.txt'
+          $bindingLines = & dotnet run --project tools/SilksongCoop.BindingCheck/SilksongCoop.BindingCheck.csproj -c Release --no-build -- $env:ManagedDir 2>&1
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Game binding report verification failed during stable packaging.'
+          }
+          $bindingLines | Set-Content -LiteralPath $bindingReport -Encoding utf8
           $gameAssembly = Join-Path $env:ManagedDir 'Assembly-CSharp.dll'
           $sums = Join-Path $dist "SilksongCoop_v${version}_SHA256SUMS.txt"
           @{
             tag = $env:GITHUB_REF_NAME
+            run_id = [long]$env:GITHUB_RUN_ID
+            run_attempt = [int]$env:GITHUB_RUN_ATTEMPT
             commit = $env:GITHUB_SHA
             game_build = $env:SILKSONG_GAME_BUILD
             game_assembly_sha256 = (Get-FileHash -LiteralPath $gameAssembly).Hash.ToLowerInvariant()
@@ -265,6 +294,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: silksong-stable
+          overwrite: true
           path: ${{ runner.temp }}/silksong-stable-${{ github.run_id }}-${{ github.run_attempt }}/
           if-no-files-found: error
 

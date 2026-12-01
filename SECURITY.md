@@ -43,10 +43,16 @@ Close the game on all clients before restoring a backup.
 - Steam P2P relies on Steamworks for peer identity and transport.
 
 ### Room Code Hygiene
-- **Use room codes with secrets:** Prefer full room codes (`SK-XXXX-XXXX-XXXX-YYYY-YYYY-YYYY-YYYY` containing an 80-bit pre-shared secret). Legacy address-only codes lack cryptographic authentication.
+- **Use room codes with secrets:** Prefer full room codes (`SK-XXXX-XXXX-XXXX-YYYY-YYYY-YYYY-YYYY` containing an 80-bit pre-shared secret). Public IPv4 hosts require a room code secret (`HostUdp` rejects secretless public binds); direct-IP joins without a secret are restricted to private/loopback/direct LAN usage.
 - **Keep codes private:** Do not share room codes on public livestreams, public Discord channels, or screenshots.
-- **Avoid direct IP joins:** Joining via raw IP without a room code bypasses authentication barriers.
+- **Avoid unauthenticated direct IP joins:** Joining via raw IP without a room code skips pre-shared-key authentication on local/private endpoints.
 - **Firewall and port forwarding:** Allow the configured host port, `7777/UDP` by default, on networks where you accept incoming peer traffic.
+
+### Connection History Storage (`PlayerPrefs`)
+- Connection history is **off by default** (`SaveConnectionHistory = false`).
+- When enabled (`PersistEnabled = true`), up to **5** recent targets (capped at 128 characters each) are stored under Unity `PlayerPrefs` key `SilksongCoop.RecentConnections` as a `|`-separated list.
+- Only non-secret targets are stored (direct `IP:port` endpoints, hostnames, or Steam lobby IDs). Any decodable room code or `SK-` prefixed string is excluded from both loading (`ParseRawHistory`) and saving (`Save`).
+- Disabling `SaveConnectionHistory` deletes the `SilksongCoop.RecentConnections` key from `PlayerPrefs` immediately (keeping entries session-only in memory); clicking **Clear History** in the co-op menu clears both memory and `PlayerPrefs`.
 
 ## Reporting a Vulnerability
 

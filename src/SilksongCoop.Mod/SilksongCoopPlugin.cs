@@ -256,7 +256,11 @@ namespace SilksongCoop.Mod
                 MaxReconnectAttemptsConfig = Config.Bind("Network", "MaxReconnectAttempts", 5, "Maximum number of automatic reconnection attempts (1-10)");
                 SteamMaxPlayersConfig = Config.Bind("Network", "SteamMaxPlayers", 2,
                     "Maximum Steam lobby size including yourself (2-8). Values above 2 enable the experimental full-mesh mode; death/revive and the partner HUD are still optimized for two players.");
-                SaveConnectionHistoryConfig = Config.Bind("Network", "SaveConnectionHistory", false, "Persist recent non-secret addresses and Steam lobby IDs in PlayerPrefs");
+                SaveConnectionHistoryConfig = Config.Bind("Network", "SaveConnectionHistory", false, "Persist up to 5 recent non-secret IP:port addresses or Steam lobby IDs in PlayerPrefs (SilksongCoop.RecentConnections); clearable via Menu -> Clear History or by disabling this option (SK- room codes are never stored)");
+                SaveConnectionHistoryConfig.SettingChanged += (_, _) =>
+                {
+                    if (MenuUI != null) MenuUI.History.PersistEnabled = SaveConnectionHistoryConfig.Value;
+                };
                 (SyncCurrencyConfig, SyncInventoryConfig, SyncQuestFlagsConfig, SaveBackupConfirmedConfig) =
                     SaveSharingConfiguration.Bind(Config);
                 LanguageConfig = Config.Bind("UI", "Language", "Auto",

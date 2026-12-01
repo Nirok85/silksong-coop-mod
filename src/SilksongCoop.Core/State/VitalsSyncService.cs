@@ -6,11 +6,28 @@ using SilksongCoop.Core.Protocol.Packets;
 
 namespace SilksongCoop.Core.State
 {
+    public enum CurrencyApplyResult
+    {
+        Applied,
+        Deferred,
+        AlreadyProcessed,
+        Rejected,
+        Failed
+    }
+
+    public enum CurrencyWriteStatus
+    {
+        Applied,
+        Deferred,
+        Failed
+    }
+
     /// <summary>
     /// Synchronizes player vitals (health, silk, upgrades) and currency between co-op peers.
     /// </summary>
     public partial class VitalsSyncService : IVitalsSyncService
     {
+        public Func<CurrencyType, int, CurrencyWriteStatus>? LocalCurrencyWriter { get; set; }
         #region Fields and Properties
 
         private static void Log(string msg) => CoopLog.Warn(msg);

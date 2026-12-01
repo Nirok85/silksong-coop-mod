@@ -47,7 +47,10 @@ namespace SilksongCoop.Mod.Services
             // Fires for unlocks received from the partner and must be applied locally.
             if (_inventorySync is InventorySyncService concrete)
             {
-                concrete.RemoteItemResultApplier = _gameplay.ApplyRemoteItemUnlockWithResult;
+                if (_gameplay is Coordinators.InventoryApplicationCoordinator coordinator)
+                    concrete.RemotePeerItemResultApplier = coordinator.ApplyRemoteItemUnlockWithResult;
+                else
+                    concrete.RemoteItemResultApplier = _gameplay.ApplyRemoteItemUnlockWithResult;
                 concrete.OutgoingItemUnlockSender = TrySendOrQueueOutgoingPeerItemUnlock;
             }
             else
@@ -62,6 +65,7 @@ namespace SilksongCoop.Mod.Services
             if (_inventorySync is InventorySyncService concrete)
             {
                 concrete.RemoteItemResultApplier = null;
+                concrete.RemotePeerItemResultApplier = null;
                 concrete.OutgoingItemUnlockSender = null;
             }
             else
@@ -156,7 +160,7 @@ namespace SilksongCoop.Mod.Services
 
         private void PumpPeer(INetworkTransport transport, NetworkPeerId peer)
         {
-            if (!_pending.TryGetValue(peer, out var pending) || Time.unscaledTime < pending.RetryAt) return;
+            if (!_canShare(peer) || !_pending.TryGetValue(peer, out var pending) || Time.unscaledTime < pending.RetryAt) return;
 
             for (int i = 0; i < MaxUnlocksPerPump && pending.Packets.Count > 0; i++)
             {

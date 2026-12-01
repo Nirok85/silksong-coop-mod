@@ -1,11 +1,6 @@
 # Changelog
 
-## [Unreleased]
-
-- Clarify the save backup acknowledgment and which progress categories can be shared.
-- Report the Steam Build ID in startup and exported diagnostics when Steam makes it available.
-
-## [4.0.4-beta.1] - 2026-12-01
+## [4.0.4-beta.2] - 2026-12-01
 
 - The first co-op session requires confirmation that you checked your save backup. Currency, inventory and supported quest flags are separate opt-in options in the co-op menu.
 - Protocol v15 checks that peers chose the same save-sharing options. Install the same build and choose matching settings on every client.

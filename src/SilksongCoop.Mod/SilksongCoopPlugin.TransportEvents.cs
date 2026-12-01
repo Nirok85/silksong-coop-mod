@@ -254,8 +254,6 @@ namespace SilksongCoop.Mod
             };
         }
 
-        private void ApplyWalletSeed(NetworkPeerId peer, WalletSeedPacket seed) => HandshakeCoordinator?.ApplyWalletSeed(peer, seed);
-
         internal void OnCurrencyQueueDrained() => _vitalsSyncManager?.OnCurrencyQueueDrained();
         internal void ScheduleWalletReconcile() => _vitalsSyncManager?.ScheduleWalletReconcile();
 

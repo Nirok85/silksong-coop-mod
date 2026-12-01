@@ -1,6 +1,6 @@
 # Hollow Knight: Silksong Co-op
 
-![Version](https://img.shields.io/badge/Beta-4.0.4--beta.1-orange)
+![Version](https://img.shields.io/badge/Beta-4.0.4--beta.2-orange)
 [![Core and Mod CI status](https://github.com/Nirok85/silksong-coop-mod/actions/workflows/ci.yml/badge.svg)](https://github.com/Nirok85/silksong-coop-mod/actions/workflows/ci.yml)
 
 [Русская версия](README.ru.md)
@@ -9,33 +9,32 @@ Explore Pharloom together in a two-player co-op mod for the Steam PC version of 
 
 ## Compatibility and status
 
-Use the same mod release on every client. The handshake compares the wire protocol and Unity game version (`Application.version`). Steam also compares the mod version. Steam Build ID is recorded for diagnostics and recorded in stable build CI. Direct UDP supports two players. Steam 3+ is experimental. See the [verification table](#verification-by-layer) for tested operating systems, transports and remaining checks.
+Use the same mod release on every client. The handshake compares the wire protocol and Unity game version (`Application.version`). Steam also compares the mod version. Steam Build ID is recorded for diagnostics and verified by stable build CI. Direct UDP supports two players. Steam 3+ is experimental. See the [verification table](#verification-by-layer) for tested operating systems, transports and remaining checks.
 
 | Channel | Version | Wire protocol | Package |
 | --- | --- | --- | --- |
 | Stable | v4.0.1 · `3df307fa0393` | [v12](docs/protocol-v12.md) | [Stable downloads](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.1) |
-| Beta | v4.0.4-beta.1 · `2603463b5d46` | [v15](docs/protocol-v15.md) | [Beta downloads](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.4-beta.1) |
+| Beta | v4.0.4-beta.2 · `6f3779c656b6` | [v15](docs/protocol-v15.md) | [Beta downloads](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.4-beta.2) |
 | Development | **4.0.4** | [v15](docs/protocol-v15.md) | Built from the current source tree as `SilksongCoop_v4.0.4.zip` |
 
-Change versions together. If you roll back, reinstall the same earlier release on each client and restore the corresponding save backup if needed.
+Change versions together. Because protocol v15 binds `SK-` room codes to `"SilksongCoop-Session-v15"` and stores opt-in progress under `[SaveSharing]`, rolling back requires reinstalling the exact earlier release on every client, issuing fresh room codes under that release, and restoring the corresponding save backup if needed. **Release status:** new beta and stable tags remain on hold until all open P0 audit items, CI checks, and two-client live Unity matrix runs pass and are verified via [docs/audit-2026-12-01.md](docs/audit-2026-12-01.md) and [`scripts/verify-live-evidence.py`](scripts/verify-live-evidence.py).
 
 ## Verification by layer
 
-| Layer | Result | Date and revision | Scope |
+| Layer & Type | Result | Date and revision | Scope |
 | --- | --- | --- | --- |
-| Stable v4.0.1 archives | Published · protocol v12 | 2026-11-22 · `3df307fa03939ab3048bce4a4f4073c0cf7e6724` | Downloaded full Windows and plugin-only ZIPs. Both matched their published hashes. Their DLLs report build commit `6c4efc997283e9a76bc31ce279cbc4d02137bce9` and the full ZIP includes an active config. |
-| Beta v4.0.4-beta.1 | Published prerelease · protocol v15 | 2026-12-01 · [2603463b5d46](https://github.com/Nirok85/silksong-coop-mod/commit/2603463b5d4665e339057be6f660659256670d4e) | Release notes report preflight against Steam build 22479045 on Linux. See [tagged beta evidence](docs/testing.md#current-beta). |
-| Historical Core and adapter baseline | 1,916 xUnit tests, 138 adapter checks and network smoke passed | 2026-12-01 · 4.0.4 working tree based on `fb697f344c70f12e3727137df97211cfb096ca6e` | Linux, .NET 8. Includes real UDP loopback and selected Unity integration code compiled against shims. |
-| Historical Mod and game binding baseline | Release build passed with zero warnings and errors. 41 method bindings and 7 fields verified. | 2026-12-01 · Same 4.0.4 working tree | Linux with installed Steam build 22479045. |
-| Two-client game smoke | Ready, inventory unlock and wallet recovery observed | 2026-11-29 · Historical 4.0.3 candidate working tree. Exact SHA unavailable. | Two Windows clients, Silksong 1.0.30000, UDP loopback, disposable saves in `Tut_01`. Historical candidate evidence. |
-| Historical development installation | Three ZIPs passed layout, hash, DLL/PDB and config-preservation checks | 2026-12-01 · Same 4.0.4 working tree | Windows x64 full, plugin-only and Thunderstore packages. |
-| Live Steam P2P, LAN/VPN, scene, save and installation matrix | Pending for v4.0.4-beta.1 | Tagged at `2603463b5d46` | See the [stable release matrix](docs/release-checklist.md#required-stable-release-matrix). Three-plus Steam remains experimental. |
+| **Headless** Core & soak (`SilksongCoop.Tests`, `Soak`) | Active development checks + 15s deterministic soak (no Unity game DLLs) | Current tree · `2026-12-01` | Core state, protocol, loopback UDP networking, H2/H3/S1–S4 unit suites; see [unified audit registry](docs/audit-2026-12-01.md). |
+| **Adapter** integration (`RuntimeChecks`, `ModSourceChecks`, `WalletPumpChecks`, `SolSessionChecks`, `BindingCheck`) | Production Mod source compiled against shims + Release Mod DLL checked against Silksong managed DLLs | Current tree · `2026-12-01` | Session/handshake/admission, save-sharing atomic writes, fragment convergence, `ConnectionHistory`, revive/death coordinators, Steam Build ID `22479045` bindings (`43` methods / `7` fields). |
+| **Live Unity** two-client matrix (`live-verification.json`) | **Required / Pending before next beta & stable publication** | Current tree · `2026-12-01` | Two real Silksong clients across Steam P2P, UDP LAN/VPN, reconnect, scene transition, death/revive, save sharing, and clean/upgrade ZIPs. Validated with `scripts/verify-live-evidence.py` (including non-empty `executor`). |
+| Stable v4.0.1 archives (live/published) | Published · protocol v12 | 2026-11-22 · `3df307fa03939ab3048bce4a4f4073c0cf7e6724` | Downloaded full Windows and plugin-only ZIPs. Both matched their published hashes; DLLs report `6c4efc997283e9a76bc31ce279cbc4d02137bce9`. |
+| Beta v4.0.4-beta.2 (tagged prerelease) | Published prerelease · protocol v15 | 2026-12-01 · [6f3779c656b6](https://github.com/Nirok85/silksong-coop-mod/commit/6f3779c656b665e339057be6f660659256670d4e) | Release notes report preflight against Steam build 22479045 on Linux. See [tagged beta evidence](docs/testing.md#current-beta). Live matrix pending; superseded by open P0 remediation hold. |
+| Historical two-client game smoke | Historical 4.0.3 candidate evidence | 2026-11-29 · Candidate tree (exact SHA unavailable) | Two Windows clients, Silksong 1.0.30000, UDP loopback, disposable saves in `Tut_01`; does not satisfy v4.0.4/v15 live gate. |
 
 The installation guide covers Windows x64 with the bundled loader and Linux or macOS with platform-specific BepInEx. The runtime evidence above is specific to the tested configurations. On pull requests and beta tags, check **Mod build status** to see whether the protected runner compiled the mod. A successful game-backed build is required on stable tags.
 
 ## Installation & Updates
 
-The filenames below are for stable. For beta, download the corresponding archive from the [v4.0.4-beta.1 release](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.4-beta.1). To build the current source tree, follow the [build guide](docs/RELEASING.md).
+The filenames below are for stable. For beta, download the corresponding archive from the [v4.0.4-beta.2 release](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.4-beta.2). To build the current source tree, follow the [build guide](docs/RELEASING.md).
 
 - **Windows x64 (Full package):** Close the game and extract `SilksongCoop_v4.0.1.zip` into the game installation folder. BepInEx 5.4.21 is included. Keep `winhttp.dll` next to the game executable.
 - **Existing BepInEx 5.4.x install:** Download `SilksongCoop_v4.0.1_plugin-only.zip` and place the mod DLLs in `BepInEx/plugins/SilksongCoop/`. On Linux or macOS, use the BepInEx loader appropriate for your platform.

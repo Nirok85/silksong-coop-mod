@@ -2,7 +2,7 @@
 
 ## Implemented today
 
-Stable `v4.0.1` uses [protocol v12](protocol-v12.md). Beta `v4.0.4-beta.1` and development `4.0.4` use [v15](protocol-v15.md). See [verification by build and layer](../README.md#verification-by-layer).
+Stable `v4.0.1` uses [protocol v12](protocol-v12.md). Beta `v4.0.4-beta.2` and development `4.0.4` use [v15](protocol-v15.md). See [verification by build and layer](../README.md#verification-by-layer).
 
 - The mod targets the installed game via `ManagedDir` at build time: the Mod
   project references the game assemblies (`Assembly-CSharp`, `UnityEngine`,
@@ -10,7 +10,7 @@ Stable `v4.0.1` uses [protocol v12](protocol-v12.md). Beta `v4.0.4-beta.1` and d
 - Steam and UDP compare the Unity game version (`Application.version`) and wire protocol revision.
   Steam also checks the full mod version on lobby entry.
 - The Steam Build ID is diagnostic metadata and a stable CI input. Connections use the Unity game version above.
-- The startup log and diagnostic bundle record the Unity game version, mod version, protocol revision and Steam Build ID. An unavailable Steam API reports the Build ID as `unavailable`. Stable CI records the configured Build ID and the game assembly SHA-256.
+- The startup log and diagnostic bundle record the Unity game version, mod version, protocol revision and Steam Build ID. An unavailable Steam API reports the Build ID as `unavailable`. Stable CI verifies the installed Steam app manifest against the configured build ID and records the game assembly SHA-256.
 - Missing Steamworks → the Steam transport reports itself unavailable and logs why;
   UDP remains usable.
 

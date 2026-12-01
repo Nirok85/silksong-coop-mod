@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -56,6 +57,18 @@ namespace UnityEngine
     {
         public static float unscaledTime;
         public static float realtimeSinceStartup => unscaledTime;
+    }
+
+    public static class PlayerPrefs
+    {
+        private static readonly Dictionary<string, string> Store = new(StringComparer.Ordinal);
+        public static string GetString(string key, string defaultValue = "") =>
+            Store.TryGetValue(key, out string? value) ? value : defaultValue;
+        public static void SetString(string key, string value) => Store[key] = value;
+        public static bool HasKey(string key) => Store.ContainsKey(key);
+        public static void DeleteKey(string key) => Store.Remove(key);
+        public static void Save() { }
+        public static void Reset() => Store.Clear();
     }
 
     public struct Vector3
@@ -161,6 +174,7 @@ public sealed class PlayerData
     public int geo = 40;
     public int ShellShards = 9;
     public bool QuestSampleComplete;
+    public bool UnrelatedSaveFlag;
     public int QuestSampleStage;
     public string CurrentCrestID = string.Empty;
     private readonly HashSet<string> _bools = new(StringComparer.Ordinal);
@@ -176,10 +190,16 @@ public sealed class PlayerData
 
 public sealed class HeroController
 {
-    public static HeroController? instance => null;
+    public static HeroController? instance { get; set; }
     public UnityEngine.Transform transform { get; } = new();
-    public void AddToMaxHealth(int amount) => throw new NotSupportedException();
-    public void AddToMaxSilk(int amount) => throw new NotSupportedException();
+    public void AddToMaxHealth(int amount)
+    {
+        if (PlayerData.instance != null) PlayerData.instance.maxHealthBase += amount;
+    }
+    public void AddToMaxSilk(int amount)
+    {
+        if (PlayerData.instance != null) PlayerData.instance.silkMax += amount;
+    }
 }
 
 public sealed class ToolItem
@@ -307,8 +327,10 @@ namespace SilksongCoop.Mod.Networking
     {
         public readonly record struct LobbyId(ulong m_SteamID);
         public LobbyId CurrentLobbyId { get; } = new(1);
-        public List<NetworkPeerId> FailedPeers { get; } = new();
-        public void FailReliablePeer(NetworkPeerId peer, DisconnectReason reason = DisconnectReason.ConnectionFailed) => FailedPeers.Add(peer);
+        public List<(NetworkPeerId Peer, DisconnectReason Reason)> PeerFailures { get; } = new();
+        public IEnumerable<NetworkPeerId> FailedPeers => PeerFailures.Select(failure => failure.Peer);
+        public void FailReliablePeer(NetworkPeerId peer, DisconnectReason reason = DisconnectReason.ConnectionFailed) =>
+            PeerFailures.Add((peer, reason));
     }
 }
 
@@ -324,7 +346,8 @@ namespace SilksongCoop.Mod.State
         public void RemoveWorldReplay(NetworkPeerId peer) => PendingWorldReplays.Remove(peer);
         public void ApplyRemoteHit(EnemySyncPacket packet, NetworkPeerId peer) => throw new NotSupportedException();
         public void ApplyRemoteSnapshot(EnemySnapshotPacket packet, NetworkPeerId peer) => throw new NotSupportedException();
-        public void ApplyRemoteWorldEvent(WorldEventPacket packet) => throw new NotSupportedException();
+        public List<WorldEventPacket> AppliedWorldEvents { get; } = new();
+        public void ApplyRemoteWorldEvent(WorldEventPacket packet) => AppliedWorldEvents.Add(packet);
         public void ApplyRemotePersistentState(PersistentStatePacket packet) => throw new NotSupportedException();
     }
 }
@@ -355,7 +378,7 @@ namespace SilksongCoop.Mod.Hooks
     {
         public static IReadOnlyList<string> GetValidatedAbilityBools() => new[] { "hasWalljump" };
         public static bool IsAllowedSaveBool(string itemId, ItemCategory category) =>
-            itemId == "hasWalljump" && category == ItemCategory.Ability;
+            SilksongCoop.Core.Progression.SharedSaveBoolPolicy.IsAllowed(itemId, category);
     }
 }
 
@@ -397,10 +420,35 @@ namespace SilksongCoop.Mod.Services
         }
 
         public void EnableCurrencyPeer(NetworkPeerId peer) => Enabled.Add(peer);
+        public void OnCurrencyPeerDisconnected(NetworkPeerId peer) => Enabled.Remove(peer);
         public void ResetCurrencyJournal() { }
         public bool CanResumeCurrencyPeer(NetworkPeerId peer) => true;
         public void ForgetCurrencyPeer(NetworkPeerId peer) { }
-        public void ReceiveCurrencyReceipt(NetworkPeerId peer, Guid transactionId) => throw new NotSupportedException();
+        public List<Guid> ReceivedReceipts { get; } = new();
+        public void ReceiveCurrencyReceipt(NetworkPeerId peer, Guid transactionId) => ReceivedReceipts.Add(transactionId);
+        public void DeferCurrencyReceipt(NetworkPeerId peer, Guid transactionId, Action<NetworkPeerId, Guid>? onSendFailed) { }
         public IReadOnlyList<CurrencySyncPacket> GetPendingCurrencyPackets(NetworkPeerId peer) => Array.Empty<CurrencySyncPacket>();
+    }
+}
+
+namespace BepInEx.Configuration
+{
+    public sealed class ConfigEntry<T>
+    {
+        public ConfigEntry(T value) => Value = value;
+        public T Value { get; set; }
+    }
+
+    public sealed class ConfigFile
+    {
+        private readonly Dictionary<(string Section, string Key), object> _entries = new();
+
+        public ConfigEntry<T> Bind<T>(string section, string key, T defaultValue, string description)
+        {
+            if (_entries.TryGetValue((section, key), out var entry)) return (ConfigEntry<T>)entry;
+            var bound = new ConfigEntry<T>(defaultValue);
+            _entries.Add((section, key), bound);
+            return bound;
+        }
     }
 }

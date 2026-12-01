@@ -1,0 +1,60 @@
+name: Publish stable
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable vX.Y.Z tag
+        required: true
+        type: string
+      build_run:
+        description: Successful Build and Test run ID for the tag
+        required: true
+        type: string
+      live_evidence:
+        description: Completed live-verification.json from the stable CI archives
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: publish-stable
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/master' && github.ref_protected
+    runs-on: ubuntu-latest
+    environment: silksong-stable-release
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Verify the tag CI archives and live evidence, then publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          BUILD_RUN: ${{ inputs.build_run }}
+          LIVE_EVIDENCE: ${{ inputs.live_evidence }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$BUILD_RUN" =~ ^[1-9][0-9]*$ ]]
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          printf '%s\n' "$LIVE_EVIDENCE" > "$work/live-verification.json"
+          commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)"
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=$commit" > "$work/CHANGELOG.md"
+          pwsh -NoProfile -File scripts/release-notes.ps1 -Version "${RELEASE_TAG#v}" \
+            -ChangelogPath "$work/CHANGELOG.md" -OutputPath "$work/release-notes.md"
+          python3 scripts/publish-stable.py "$RELEASE_TAG" --run "$BUILD_RUN" \
+            --smoke "$work/live-verification.json" --notes "$work/release-notes.md" --publish

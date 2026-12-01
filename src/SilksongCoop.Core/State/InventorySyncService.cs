@@ -138,6 +138,9 @@ namespace SilksongCoop.Core.State
         /// <summary>Applies an unlock with an explicit terminal rejection result.</summary>
         public Func<string, ItemCategory, UnlockResult>? RemoteItemResultApplier { get; set; }
 
+        /// <summary>Applies an unlock with sender peer context and explicit terminal rejection result.</summary>
+        public Func<NetworkPeerId, string, ItemCategory, UnlockResult>? RemotePeerItemResultApplier { get; set; }
+
         /// <summary>
         /// Optional outgoing transport sender/queue hook. Return false if the unlock could
         /// neither be sent nor queued for retry; local unlock state is rolled back so a
@@ -428,15 +431,17 @@ namespace SilksongCoop.Core.State
 
                 var applier = RemoteItemApplier;
                 var resultApplier = RemoteItemResultApplier;
+                var peerResultApplier = RemotePeerItemResultApplier;
                 try
                 {
                     // Defect 9: Dispatch handlers atomically before committing to _unlockedItems.
                     // If a handler throws (e.g. PlayerData.instance is null during scene loading),
                     // the transaction is rolled back and _unlockedItems is never dirtied,
                     // allowing concurrent or subsequent retries to succeed without losing unlocks.
-                    if (resultApplier != null || applier != null)
+                    if (peerResultApplier != null || resultApplier != null || applier != null)
                     {
-                        var result = resultApplier?.Invoke(packet.ItemId, packet.Category)
+                        var result = peerResultApplier?.Invoke(sender, packet.ItemId, packet.Category)
+                            ?? resultApplier?.Invoke(packet.ItemId, packet.Category)
                             ?? (applier!(packet.ItemId, packet.Category) ? UnlockResult.Applied : UnlockResult.Retry);
                         if (result != UnlockResult.Applied)
                         {
@@ -480,7 +485,7 @@ namespace SilksongCoop.Core.State
                 }
 
                 // Observers must not roll back an already successful game mutation.
-                if (resultApplier != null || applier != null)
+                if (peerResultApplier != null || resultApplier != null || applier != null)
                 {
                     NotifyObservers(OnItemUnlocked, packet);
                     NotifyObservers(OnRemoteItemUnlocked, packet);

@@ -351,6 +351,7 @@ namespace SilksongCoop.Mod.Services
 
         private void PumpQuestReplay(NetworkPeerId peer, QuestReplay replay)
         {
+            if (!_canShare(peer)) return;
             float now = Time.unscaledTime;
             if (now < replay.NextAttempt) return;
             var transport = _plugin.ActiveTransport!;

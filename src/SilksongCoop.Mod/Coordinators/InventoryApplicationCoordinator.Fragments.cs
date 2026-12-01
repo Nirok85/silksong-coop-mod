@@ -25,6 +25,7 @@ namespace SilksongCoop.Mod.Coordinators
         private readonly FragmentAcquisitions _heartFragments = new(4, 5, PacketValidator.MaxReasonableMaxHealth);
         private readonly FragmentAcquisitions _silkFragments = new(2, 9, PacketValidator.MaxReasonableSilkSpools);
         private readonly Dictionary<NetworkPeerId, uint> _fragmentPeers = new();
+        private readonly Dictionary<(NetworkPeerId Peer, bool Health), int> _peerUnkeyedBaselines = new();
         private PlayerData? _fragmentSave;
         private SceneData? _fragmentSceneData;
         private int _baseMaxHealth;
@@ -64,6 +65,7 @@ namespace SilksongCoop.Mod.Coordinators
             _heartFragments.Clear();
             _silkFragments.Clear();
             _fragmentPeers.Clear();
+            _peerUnkeyedBaselines.Clear();
             _fragmentRetryAt = 0;
         }
 
@@ -111,7 +113,7 @@ namespace SilksongCoop.Mod.Coordinators
             return accepted < current - previous && previous + accepted < (health ? 4 : 2);
         }
 
-        private UnlockResult? ApplyFragmentProgress(PlayerData save, string itemId, ItemCategory category)
+        private UnlockResult? ApplyFragmentProgress(NetworkPeerId peer, PlayerData save, string itemId, ItemCategory category)
         {
             bool health = itemId.StartsWith(HeartFragment, StringComparison.Ordinal) ||
                           itemId.StartsWith(HeartBaseline, StringComparison.Ordinal);
@@ -149,9 +151,22 @@ namespace SilksongCoop.Mod.Coordinators
             int shared = health ? _vitalsSync.SharedMaxHealth : _vitalsSync.SharedMaxSilkSpools;
             ref int storedMaximum = ref (health ? ref _baseMaxHealth : ref _baseMaxSilkSpools);
             int earned = storedMaximum;
-            bool valid = isBaseline
-                ? fragments.TryMergeTotal(ref earned, partial, remoteUnits, currentMaximum, shared, out var progress)
-                : fragments.TryMergeNewKey(ref earned, partial, currentMaximum, shared, out progress);
+            FragmentProgressUpdate progress;
+            bool valid;
+            if (isBaseline)
+            {
+                valid = fragments.TryMergeTotal(ref earned, partial, remoteUnits, currentMaximum, shared, out progress);
+            }
+            else
+            {
+                int localUnkeyed = Math.Max(0, fragments.TotalUnits(earned, partial) - fragments.Keys.Count);
+                int commonUnkeyed = _peerUnkeyedBaselines.TryGetValue((peer, health), out int peerUnkeyed)
+                    ? Math.Min(localUnkeyed, peerUnkeyed)
+                    : 0;
+                int candidateTotal = Math.Min((limit - initialMaximum) * unitsPerUpgrade,
+                    Math.Max(fragments.Keys.Count + 1, commonUnkeyed + fragments.Keys.Count + 1));
+                valid = fragments.TryMergeTotal(ref earned, partial, candidateTotal, currentMaximum, shared, out progress);
+            }
             if (hero == null || !valid) return UnlockResult.Retry;
 
             for (int i = currentMaximum; i < progress.Maximum; i++)
@@ -162,6 +177,11 @@ namespace SilksongCoop.Mod.Coordinators
             if (health) save.heartPieces = progress.Partial;
             else save.silkSpoolParts = progress.Partial;
 
+            if (isBaseline && peer.Value != 0)
+            {
+                if (!_peerUnkeyedBaselines.TryGetValue((peer, health), out int existing) || remoteUnits > existing)
+                    _peerUnkeyedBaselines[(peer, health)] = remoteUnits;
+            }
             if (key != 0 || earned != storedMaximum || partial != progress.Partial) _fragmentRevision++;
             if (key != 0 && fragments.Record(key)) SaveFragmentRecord(FormatFragmentKey(health ? HeartFragment : SilkFragment, key), 1);
             if (earned != storedMaximum) SaveFragmentRecord(health ? EarnedHealth : EarnedSilk, earned);
@@ -216,8 +236,8 @@ namespace SilksongCoop.Mod.Coordinators
         private bool TrySendFragments(INetworkTransport transport, NetworkPeerId peer,
             string baselinePrefix, string fragmentPrefix, FragmentAcquisitions fragments, int earned, int partial)
         {
-            int units = fragments.TotalUnits(earned, partial);
-            if (!TrySendKnownItem(transport, peer, baselinePrefix + units.ToString(CultureInfo.InvariantCulture), ItemCategory.KeyItem))
+            int unkeyedUnits = Math.Max(0, fragments.TotalUnits(earned, partial) - fragments.Keys.Count);
+            if (!TrySendKnownItem(transport, peer, baselinePrefix + unkeyedUnits.ToString(CultureInfo.InvariantCulture), ItemCategory.KeyItem))
                 return false;
 
             foreach (ulong key in fragments.Keys)

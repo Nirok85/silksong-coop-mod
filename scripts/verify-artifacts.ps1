@@ -21,6 +21,11 @@ if ([string]::IsNullOrWhiteSpace($Directory)) { $Directory = Join-Path $root 'di
 $Directory = (Resolve-Path -LiteralPath $Directory).Path
 $archiveNames = @(Get-ReleaseArchiveNames $Version (-not $SkipBundle))
 $manifestName = "SilksongCoop_v${Version}_SHA256SUMS.txt"
+$actualArchives = @(Get-ChildItem -LiteralPath $Directory -Filter '*.zip' -File | ForEach-Object Name)
+if ($actualArchives.Count -ne $archiveNames.Count -or
+    @($actualArchives | Where-Object { $archiveNames -cnotcontains $_ }).Count) {
+    throw 'The verification directory must contain exactly the expected release ZIPs.'
+}
 $checksumManifest = Join-Path $Directory $manifestName
 
 $verified = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)

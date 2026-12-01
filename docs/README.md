@@ -9,10 +9,10 @@ User-facing setup instructions and guides are located in the [English README](..
 | Channel | Version | Wire protocol | Package |
 | --- | --- | --- | --- |
 | Stable | v4.0.1 · `3df307fa0393` | [v12](protocol-v12.md) | [Stable downloads](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.1) |
-| Beta | v4.0.4-beta.1 · `2603463b5d46` | [v15](protocol-v15.md) | [Beta downloads](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.4-beta.1) |
+| Beta | v4.0.4-beta.2 · `6f3779c656b6` | [v15](protocol-v15.md) | [Beta downloads](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.4-beta.2) |
 | Development | **4.0.4** | [v15](protocol-v15.md) | Built from the current source tree |
 
-Live validation for v4.0.4-beta.1 is incomplete. See the [tagged beta evidence](testing.md#current-beta) and [release checklist](release-checklist.md).
+Live validation for v4.0.4-beta.2 is incomplete. See the [tagged beta evidence](testing.md#current-beta) and [release checklist](release-checklist.md).
 
 ---
 
@@ -47,6 +47,8 @@ Recent verification milestones, test infrastructure specifications, and active c
 
 | Document | Date | Description |
 |---|---|---|
+| [Unified audit & closure registry](audit-2026-12-01.md) | 2026-12-01 | Hydrogen (H1–H4) & Sol (S1–S5) findings registry, base SHA comparison (`dac3359` vs `d2dd6f9` and `2603463`), test matrix, and beta/stable release gates. |
+| [Sol audit closure report](audit-sol-2026-12-01.md) | 2026-12-01 | Sol team S1–S5 findings, `PairedTestTransport` two-coordinator tests, and live Unity checklist. |
 | [Current verification](../README.md#verification-by-layer) | Current | Coverage and evidence by build, commit and platform. |
 | [Historical candidate verification](testing.md#candidate-verification) | 2026-11-29 | Historical 4.0.3 working tree evidence. |
 | [Audit](audit-2026-11-29.md) · [Sol plan](plan-sol-2026-11-29.md) · [Hydrogen plan](plan-hydrogen-2026-11-29.md) | 2026-11-29 | Historical audit findings and acceptance criteria for the 4.0.3 candidate. |

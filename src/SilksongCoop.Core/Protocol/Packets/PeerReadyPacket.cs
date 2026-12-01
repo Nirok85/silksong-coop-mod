@@ -1,4 +1,5 @@
 using System;
+using SilksongCoop.Core.Networking;
 
 namespace SilksongCoop.Core.Protocol.Packets
 {
@@ -27,6 +28,23 @@ namespace SilksongCoop.Core.Protocol.Packets
             writer.WriteHeader(Header);
             writer.WriteGuid(SaveInstance);
             writer.WriteByte((byte)Sharing);
+        }
+
+        public static bool TryRead(ReadOnlySpan<byte> bytes, out PeerReadyPacket packet)
+        {
+            packet = default;
+            if (bytes.Length != WireSize || !PacketHeader.TryReadFrom(bytes, out var header) ||
+                header.PacketId != PacketType.PeerReady ||
+                header.ChannelId is not (NetworkChannels.Currency or NetworkChannels.World))
+                return false;
+
+            var reader = new PacketReader(bytes);
+            var candidate = Deserialize(ref reader);
+            if (candidate.SaveInstance == Guid.Empty || (candidate.Sharing & ~SaveSharing.All) != 0)
+                return false;
+
+            packet = candidate;
+            return true;
         }
 
         public static PeerReadyPacket Deserialize(ref PacketReader reader) => new()

@@ -3,64 +3,76 @@
   "commit": "<stable release commit>",
   "game_build": "<Steam build ID from build-evidence.json>",
   "manifest_sha256": "<manifest SHA-256 from build-evidence.json>",
+  "run_id": 0,
+  "run_attempt": 0,
   "checks": {
     "steam_p2p": {
       "result": "pending",
       "os": "",
+      "executor": "",
       "tested_at": "",
       "notes": ""
     },
     "udp_lan_or_vpn": {
       "result": "pending",
       "os": "",
+      "executor": "",
       "tested_at": "",
       "notes": ""
     },
     "reconnect": {
       "result": "pending",
       "os": "",
+      "executor": "",
       "tested_at": "",
       "notes": ""
     },
     "scene_change": {
       "result": "pending",
       "os": "",
+      "executor": "",
       "tested_at": "",
       "notes": ""
     },
     "death_revive": {
       "result": "pending",
       "os": "",
+      "executor": "",
       "tested_at": "",
       "notes": ""
     },
     "pickup_during_join": {
       "result": "pending",
       "os": "",
+      "executor": "",
       "tested_at": "",
       "notes": ""
     },
     "save_before_after": {
       "result": "pending",
       "os": "",
+      "executor": "",
       "tested_at": "",
       "notes": ""
     },
     "save_sharing_permissions": {
       "result": "pending",
       "os": "",
+      "executor": "",
       "tested_at": "",
       "notes": ""
     },
     "windows_full_install": {
       "result": "pending",
       "os": "",
+      "executor": "",
       "tested_at": "",
       "notes": ""
     },
     "plugin_only_upgrade": {
       "result": "pending",
       "os": "",
+      "executor": "",
       "tested_at": "",
       "notes": ""
     }

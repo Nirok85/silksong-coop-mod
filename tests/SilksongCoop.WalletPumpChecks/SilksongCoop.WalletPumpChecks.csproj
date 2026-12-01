@@ -18,7 +18,9 @@
     <Compile Include="../../src/SilksongCoop.Mod/Services/DeathSyncManager.cs" Link="Production/Services/DeathSyncManager.cs" />
     <Compile Include="../../src/SilksongCoop.Mod/Services/InventorySyncManager.cs" Link="Production/Services/InventorySyncManager.cs" />
     <Compile Include="../../src/SilksongCoop.Mod/Services/QuestStateSyncManager.cs" Link="Production/Services/QuestStateSyncManager.cs" />
+    <Compile Include="../../src/SilksongCoop.Mod/Settings/SaveSharingConfiguration.cs" Link="Production/Settings/SaveSharingConfiguration.cs" />
     <Compile Include="../../src/SilksongCoop.Mod/Settings/KeybindManager.cs" Link="Production/Settings/KeybindManager.cs" />
+    <Compile Include="../../src/SilksongCoop.Mod/UI/ConnectionHistory.cs" Link="Production/UI/ConnectionHistory.cs" />
     <Compile Include="../../src/SilksongCoop.Mod/Services/IGameplayActions.cs" Link="Production/Services/IGameplayActions.cs" />
     <Compile Include="../../src/SilksongCoop.Mod/Services/ITransportService.cs" Link="Production/Services/ITransportService.cs" />
     <Compile Include="../../src/SilksongCoop.Mod/State/RemoteApplyScope.cs" Link="Production/State/RemoteApplyScope.cs" />

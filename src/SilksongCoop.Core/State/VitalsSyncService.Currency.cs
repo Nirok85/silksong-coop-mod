@@ -205,16 +205,25 @@ namespace SilksongCoop.Core.State
         /// </summary>
         /// <param name="sender">The peer that sent the packet.</param>
         /// <param name="packet">The currency sync packet to process.</param>
-        public void HandleCurrencyPacket(NetworkPeerId sender, CurrencySyncPacket packet)
+        public void HandleCurrencyPacket(NetworkPeerId sender, CurrencySyncPacket packet) =>
+            TryHandleCurrencyPacket(sender, packet);
+
+        /// <summary>
+        /// Applies an incoming currency packet atomically with optional local save verification.
+        /// Returns <see cref="CurrencyApplyResult.Failed"/> or <see cref="CurrencyApplyResult.Rejected"/>
+        /// without committing sequence/transaction state when the packet is invalid or local save write fails.
+        /// </summary>
+        public CurrencyApplyResult TryHandleCurrencyPacket(NetworkPeerId sender, CurrencySyncPacket packet)
         {
             try
             {
-                if (packet.TransactionId == Guid.Empty) return;
+                if (packet.TransactionId == Guid.Empty) return CurrencyApplyResult.Rejected;
 
                 int delta = packet.DeltaAmount;
                 int updatedWallet;
                 int appliedDelta;
                 bool claimedPickup = false;
+                CurrencyWriteStatus writeStatus = CurrencyWriteStatus.Applied;
                 lock (_transactionLock)
                 {
                     var sequenceKey = (sender, packet.Currency);
@@ -222,6 +231,7 @@ namespace SilksongCoop.Core.State
                     // Reject replayed/out-of-order snapshots even after their GUID has been
                     // evicted from the 500-entry FIFO. Packets from this build always carry
                     // a per-sender sequence; the value 0 keeps older/manual callers working.
+                    bool advanceSequence = false;
                     if (packet.PickupUniqueId > 0 || _lastCurrencySequences.ContainsKey(sequenceKey))
                     {
                         // Wraparound-safe: a uint sequence that has wrapped is still newer when
@@ -230,9 +240,11 @@ namespace SilksongCoop.Core.State
                         if (_lastCurrencySequences.TryGetValue(sequenceKey, out uint lastSequence) &&
                             !IsNewerSequence(packet.PickupUniqueId, lastSequence))
                         {
-                            return;
+                            return _processedTransactions.Contains(packet.TransactionId)
+                                ? CurrencyApplyResult.AlreadyProcessed
+                                : CurrencyApplyResult.Rejected;
                         }
-                        _lastCurrencySequences[sequenceKey] = packet.PickupUniqueId;
+                        advanceSequence = true;
                     }
 
                     // The same physical drop exists in both simulations. If this drop was
@@ -241,14 +253,70 @@ namespace SilksongCoop.Core.State
                     if (packet.PickupKey != 0 &&
                         IsPickupAlreadyClaimed(packet.Currency, packet.PickupKey))
                     {
-                        return;
+                        if (_processedTransactions.Add(packet.TransactionId))
+                            RecordTransactionOrder(packet.TransactionId);
+                        if (advanceSequence)
+                            _lastCurrencySequences[sequenceKey] = packet.PickupUniqueId;
+                        return CurrencyApplyResult.AlreadyProcessed;
                     }
 
-                    if (!_processedTransactions.Add(packet.TransactionId))
+                    if (_processedTransactions.Contains(packet.TransactionId))
                     {
-                        return; // Duplicate transaction, ignore
+                        return CurrencyApplyResult.AlreadyProcessed; // Duplicate transaction, ignore
                     }
 
+                    if (_collectingWalletSeed && delta != 0 && _seedTransactions.Count >= 4096)
+                    {
+                        WalletSeedOverflow = true;
+                        return CurrencyApplyResult.Failed;
+                    }
+
+                    bool isRosaries = packet.Currency == CurrencyType.Rosaries;
+                    int previousInternal = isRosaries ? _sharedRosaries : _sharedShellShards;
+                    int previousClamped = Math.Max(0, previousInternal);
+                    int nextInternal = previousInternal;
+                    bool markActive = false;
+                    bool adoptSnapshot = false;
+                    if (delta != 0)
+                    {
+                        markActive = true;
+                        nextInternal = (int)Math.Clamp((long)previousInternal + delta, int.MinValue, PacketValidator.MaxReasonableCurrency);
+                        updatedWallet = Math.Max(0, nextInternal);
+                    }
+                    else if (packet.PickupKey == 0 && !_activeCurrencies.Contains(packet.Currency))
+                    {
+                        // Initial/reconnect sync: adopt the peer's total. Do not favour the
+                        // larger balance, otherwise a spend that never reached the peer is
+                        // silently restored (issue #2).
+                        nextInternal = Math.Clamp(packet.TotalWalletAmount, 0, PacketValidator.MaxReasonableCurrency);
+                        updatedWallet = nextInternal;
+                        adoptSnapshot = true;
+                    }
+                    else
+                    {
+                        updatedWallet = previousClamped;
+                    }
+
+                    appliedDelta = updatedWallet - previousClamped;
+                    var writer = LocalCurrencyWriter;
+                    if (writer != null && (appliedDelta != 0 || adoptSnapshot))
+                    {
+                        try
+                        {
+                            writeStatus = writer(packet.Currency, updatedWallet);
+                        }
+                        catch (Exception ex)
+                        {
+                            Log($"[VitalsSyncService] LocalCurrencyWriter error: {ex.Message}");
+                            return CurrencyApplyResult.Failed;
+                        }
+                        if (writeStatus == CurrencyWriteStatus.Failed)
+                            return CurrencyApplyResult.Failed;
+                    }
+
+                    if (advanceSequence)
+                        _lastCurrencySequences[sequenceKey] = packet.PickupUniqueId;
+                    _processedTransactions.Add(packet.TransactionId);
                     RecordTransactionOrder(packet.TransactionId);
 
                     if (packet.PickupKey != 0)
@@ -258,9 +326,6 @@ namespace SilksongCoop.Core.State
                         claimedPickup = true;
                     }
 
-                    bool isRosaries = packet.Currency == CurrencyType.Rosaries;
-                    int previousInternal = isRosaries ? _sharedRosaries : _sharedShellShards;
-                    int previousClamped = Math.Max(0, previousInternal);
                     if (delta != 0)
                     {
                         if (!_seededCurrencies.Contains(packet.Currency))
@@ -270,29 +335,17 @@ namespace SilksongCoop.Core.State
                         }
 
                         if (_collectingWalletSeed)
-                        {
-                            if (_seedTransactions.Count >= 4096) WalletSeedOverflow = true;
-                            else _seedTransactions.Add((sender, packet, delta));
-                        }
-                        _activeCurrencies.Add(packet.Currency);
-                        int next = (int)Math.Clamp((long)previousInternal + delta, int.MinValue, PacketValidator.MaxReasonableCurrency);
-                        if (isRosaries) _sharedRosaries = next;
-                        else _sharedShellShards = next;
-                        updatedWallet = Math.Max(0, next);
+                            _seedTransactions.Add((sender, packet, delta));
                     }
-                    else if (!claimedPickup && !_activeCurrencies.Contains(packet.Currency))
-                    {
-                        // Initial/reconnect sync: adopt the peer's total. Do not favour the
-                        // larger balance, otherwise a spend that never reached the peer is
-                        // silently restored (issue #2).
-                        int next = Math.Clamp(packet.TotalWalletAmount, 0, PacketValidator.MaxReasonableCurrency);
-                        if (isRosaries) _sharedRosaries = next;
-                        else _sharedShellShards = next;
-                        updatedWallet = next;
-                    }
-                    else updatedWallet = Math.Max(0, isRosaries ? _sharedRosaries : _sharedShellShards);
 
-                    appliedDelta = updatedWallet - previousClamped;
+                    if (markActive)
+                        _activeCurrencies.Add(packet.Currency);
+
+                    if (delta != 0 || adoptSnapshot)
+                    {
+                        if (isRosaries) _sharedRosaries = nextInternal;
+                        else _sharedShellShards = nextInternal;
+                    }
                 }
 
                 if (appliedDelta != 0)
@@ -303,10 +356,15 @@ namespace SilksongCoop.Core.State
                     // Destroy the local copy of the drop that the peer just collected.
                     OnRemotePickupClaimed?.Invoke(packet.Currency, packet.PickupKey, packet.PickupX, packet.PickupY);
                 }
+
+                return writeStatus == CurrencyWriteStatus.Deferred
+                    ? CurrencyApplyResult.Deferred
+                    : CurrencyApplyResult.Applied;
             }
             catch (Exception ex)
             {
                 Log($"[VitalsSyncService] HandleCurrencyPacket error: {ex.Message}");
+                return CurrencyApplyResult.Failed;
             }
         }
 
