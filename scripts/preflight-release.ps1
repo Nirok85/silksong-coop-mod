@@ -70,22 +70,62 @@ if ($protocolMatch.Success) {
 
 Write-Host '==> Changelog and README' -ForegroundColor Cyan
 $changelog = Get-Content (Join-Path $root 'CHANGELOG.md') -Raw -Encoding UTF8
-Check ($changelog -match [regex]::Escape("## [$modVersion]")) "CHANGELOG.md has a [$modVersion] section"
+$versionPattern = [regex]::Escape($modVersion)
+$currentBeta = [regex]::Match($changelog, '(?m)^## \[(\d+\.\d+\.\d+-beta\.[1-9]\d*)\] - \d{4}-\d{2}-\d{2}\r?$')
+$betaVersion = $currentBeta.Groups[1].Value
+Check ($currentBeta.Success -or $changelog -match "(?m)^## \[$versionPattern\] - ") "CHANGELOG.md identifies a released beta or $modVersion"
+$repository = 'https://github.com/Nirok85/silksong-coop-mod'
+$stableVersion = [regex]::Match($changelog, '(?m)^## \[(\d+\.\d+\.\d+)\] - \d{4}-\d{2}-\d{2}\r?$').Groups[1].Value
+$stableProtocol = $null
+foreach ($file in @('README.md', 'README.ru.md', 'docs/README.md')) {
+    $content = Get-Content -LiteralPath (Join-Path $root $file) -Raw -Encoding UTF8
+    $rows = @($content -split '\r?\n' | Where-Object { $_ -match '^\| (Stable|Beta|Development|Стабильный|Бета|Разработка) \|' })
+    $protocolLink = if ($file.StartsWith('docs/')) { "protocol-v$protocolVersion.md" } else { "docs/protocol-v$protocolVersion.md" }
+    $stable = @($rows | Where-Object { $_ -match '^\| (Stable|Стабильный) \|' })
+    $stableLink = "$repository/releases/tag/v$stableVersion"
+    $stableProtocolLink = if ($file.StartsWith('docs/')) { 'protocol-v(\d+)\.md' } else { 'docs/protocol-v(\d+)\.md' }
+    $stableWire = [regex]::Match(($stable -join ''), "\]\($stableProtocolLink\)")
+    $wire = $stableWire.Groups[1].Value
+    Check ($stableVersion -and $stable.Count -eq 1 -and $stable[0].Contains("| v$stableVersion ") -and
+        $stable[0].Contains("($stableLink)") -and $stableWire.Success -and
+        (Test-Path -LiteralPath (Join-Path $root "docs/protocol-v$wire.md") -PathType Leaf) -and
+        ($null -eq $stableProtocol -or $stableProtocol -eq $wire)) "$file identifies stable $stableVersion and its wire protocol"
+    if ($null -eq $stableProtocol) { $stableProtocol = $wire }
+    $development = @($rows | Where-Object { $_ -match '^\| (Development|Разработка) \|' })
+    Check ($development.Count -eq 1 -and $development[0].Contains("| **$modVersion** | [v$protocolVersion]($protocolLink) |")) "$file identifies development $modVersion / v$protocolVersion"
 
-$readme = Get-Content (Join-Path $root 'README.md') -Raw -Encoding UTF8
-Check ($readme -match [regex]::Escape("**$modVersion**") -or $readme -match [regex]::Escape("Version-$modVersion")) "README.md documents $modVersion"
-Check ($readme -match [regex]::Escape("SilksongCoop_v$modVersion.zip")) "README.md install section mentions the release archive"
+    if ($currentBeta.Success) {
+        $betaLink = "$repository/releases/tag/v$betaVersion"
+        $beta = @($rows | Where-Object { $_ -match '^\| (Beta|Бета) \|' })
+        Check ($rows.Count -eq 3 -and $beta.Count -eq 1 -and
+            $beta[0].Contains("| v$betaVersion ") -and $beta[0].Contains("[v$protocolVersion]($protocolLink)") -and
+            $beta[0].Contains("($betaLink)")) "$file identifies beta $betaVersion / v$protocolVersion"
+        $releaseLinks = @([regex]::Matches($content, '/releases/(?:tag|download)/v\d+\.\d+\.\d+-beta\.[1-9]\d*') |
+            ForEach-Object { ($_.Value -split '/')[-1] } | Select-Object -Unique)
+        Check ($releaseLinks.Count -eq 1 -and $releaseLinks[0] -ceq "v$betaVersion") "$file links only to current beta $betaVersion"
+        if ($file -ne 'docs/README.md') {
+            $badgeVersion = $betaVersion.Replace('-', '--')
+            Check ($content.Contains("/badge/Beta-$badgeVersion-")) "$file badge identifies beta $betaVersion"
+            Check ($content.Contains("SilksongCoop_v$modVersion.zip")) "$file identifies the source build archive"
+        }
+    }
+}
 
-$readmeRu = Get-Content (Join-Path $root 'README.ru.md') -Raw -Encoding UTF8
-Check ($readmeRu -match [regex]::Escape("**$modVersion**") -or $readmeRu -match [regex]::Escape("Version-$modVersion")) "README.ru.md documents $modVersion"
-Check ($readmeRu -match [regex]::Escape("SilksongCoop_v$modVersion.zip")) "README.ru.md install section mentions the release archive"
+if ($currentBeta.Success) {
+    $expectedLink = "$repository/releases/tag/v$betaVersion"
+    foreach ($file in @('docs/testing.md', 'docs/release-checklist.md')) {
+        $content = Get-Content -LiteralPath (Join-Path $root $file) -Raw -Encoding UTF8
+        Check ($content.Contains("($expectedLink)") -and $content.Contains("(protocol-v$protocolVersion.md)") -and
+            $content -match '/commit/[0-9a-f]{40}\)') "$file links the current beta, its protocol and the tagged source commit"
+    }
+}
 
 $roadmap = Get-Content (Join-Path $root 'ROADMAP.md') -Raw -Encoding UTF8
 Check ($roadmap -match [regex]::Escape("v$modVersion")) "ROADMAP.md mentions v$modVersion"
 
 Write-Host '==> Working tree' -ForegroundColor Cyan
 $status = & git -C $root status --porcelain
-if ($LASTEXITCODE -ne 0 -and -not $AllowDirty) {
+if ($LASTEXITCODE -ne 0) {
     throw "Cannot verify working tree: git status exited with $LASTEXITCODE"
 }
 if ($AllowDirty) {

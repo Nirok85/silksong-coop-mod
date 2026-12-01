@@ -1,3 +1,4 @@
+using SilksongCoop.Mod.Networking;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -61,6 +62,7 @@ namespace SilksongCoop.Mod.Diagnostics
             text.AppendLine($"mod_version: {SilksongCoopPlugin.PluginVersion}");
             text.AppendLine($"protocol_version: {NetworkProtocol.Version}");
             text.AppendLine($"game_version: {Application.version}");
+            text.AppendLine($"steam_build_id: {SteamP2PTransport.InstalledGameBuild}");
             text.AppendLine($"unity_version: {Application.unityVersion}");
             text.AppendLine($"platform: {Application.platform}");
             text.AppendLine($"os: {Environment.OSVersion}");

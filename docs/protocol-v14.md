@@ -1,5 +1,7 @@
 # Co-op wire protocol v14
 
+Historical specification for the 4.0.3 beta releases. See [protocol v15](protocol-v15.md) for the current beta.
+
 Mod 4.0.3 uses v14 and the session-key domain `SilksongCoop-Session-v14`. UDP and Steam require all peers to use the same revision. This revision adds World to the catch-up barrier from [v13](protocol-v13.md). The marker payload and save format are unchanged.
 
 ## UDP room codes

@@ -1,7 +1,8 @@
 # Release checklist
 
-> Substitute the release version for `<version>` below. The checklist is intentionally
-> version-neutral so it cannot silently describe a previous release.
+## Current beta
+
+The current prerelease is [v4.0.4-beta.1](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.4-beta.1), built from [`2603463b5d4665e339057be6f660659256670d4e`](https://github.com/Nirok85/silksong-coop-mod/commit/2603463b5d4665e339057be6f660659256670d4e) with [protocol v15](protocol-v15.md). The release notes report preflight against Steam build 22479045 on Linux. Live Steam P2P, LAN/VPN and the full in-game matrix remain pending for this tagged beta.
 
 ## Pre-release
 
@@ -10,11 +11,11 @@
 - [ ] All tests pass and none are unexpectedly skipped (do not gate on a hard-coded count).
 - [ ] Core and Mod build with 0 compiler warnings (TreatWarningsAsErrors=true; NU1900 is a NuGet network warning).
 - [ ] Protocol version is unchanged or bumped and documented in the [current wire specification](README.md#maintainer-references) and [state authority model](state-authority.md).
-- [ ] Plugin version and assembly versions bumped to `<version>` in both csproj files and `PluginVersion`.
+- [ ] Plugin version and assembly versions bumped to the next numeric version in both csproj files and `PluginVersion`.
 - [ ] The candidate has a new mod version in metadata and archive names before distribution. Keep the previously published archives and their hashes available for rollback.
 - [ ] Release commit SHA recorded together with the version.
 - [ ] Upgrade and rollback guidance updated in the current protocol specification and release notes; add a dedicated migration guide if needed.
-- [ ] The `[<version>]` section in CHANGELOG.md has the release date and final notes.
+- [ ] CHANGELOG.md has a dated `[X.Y.Z]` or `[X.Y.Z-beta.N]` section with the protocol, breaking changes and verification limits.
 - [ ] README.md / README.ru.md updated - limits section matches what is implemented.
 
 ## Build
@@ -25,7 +26,7 @@
 - [ ] `pwsh ./scripts/release-notes.ps1 -Version <version> -OutputPath dist/<version>/release-notes.md` produces the GitHub release body from CHANGELOG.md.
 - [ ] Run the packager twice and confirm the second run does not keep files removed from staging (no stale ZIP entries).
 - [ ] Extract the archives on Windows and Unix and confirm entry names use `/`, required docs/licenses are present, and no `bin/`/`obj/` or secrets are included.
-- [ ] Verify the DLL `ProductVersion` equals the release version, with optional build metadata introduced by `+`.
+- [ ] Verify the DLL `ProductVersion` equals the release version, including the exact tagged commit after `+` for stable.
 - [ ] Re-download the published assets and compare their SHA256 with the manifest.
 - [ ] Optional: `dotnet run --project tools/SilksongCoop.Benchmarks -c Release -- --filter "*" --job dry` succeeds.
 
@@ -34,12 +35,12 @@
 - [ ] Core job green.
 - [ ] Stable tag CI passed, including **Mod build status** and the protected game-backed Mod job. A skipped job, offline runner or missing `silksong-stable` artifact blocks stable publication.
 - [ ] Both packaged DLLs have a ProductVersion with the exact stable tag SHA.
-- [ ] The CI build evidence records the exact tag SHA, Steam build ID, runner platform, build and test outcomes, and checksum manifest hash.
+- [ ] The CI build evidence records the exact tag SHA, configured Steam Build ID, runner platform, build and test outcomes, and checksum manifest hash. Runtime compatibility checks use the Unity game version.
 - [ ] No workflow scope issues (the workflow file needs a token with the `workflow` scope to push).
 
 ## Required stable release matrix
 
-Run each check on the three archives from the stable tag's CI artifact. Use disposable save copies. Record results in a copy of the [live evidence template](live-verification.example.json). Include both OS versions, the UTC time and observed outcome for each relevant client. Mark a case `blocked` when equipment or accounts are missing. Every case requires `pass` to publish stable.
+Run each check on the three archives from the stable tag's CI artifact. Use disposable save copies. Record results in a copy of the [live evidence template](live-verification.example.json). Include both OS versions, the UTC time after CI packaged the archives, and the observed outcome for each relevant client. Mark a case `blocked` when equipment or accounts are missing. Every case requires `pass` to publish stable.
 
 | Case | Expected observation |
 | --- | --- |
@@ -75,8 +76,8 @@ Run each check on the three archives from the stable tag's CI artifact. Use disp
 
 - [ ] Tag the tested commit SHA as `vX.Y.Z` for a stable release or
       `vX.Y.Z-beta.N` for a beta.
-- [ ] Use [the stable publisher](RELEASING.md#5-verify-the-live-scenarios-and-publish) with a successful tag CI run and the completed live evidence. Confirm it attaches all three archives, the SHA-256 manifest and both evidence files.
-- [ ] For a beta, mark the release as a prerelease and report its tested scenarios in the notes. Keep the stable release marked Latest.
+- [ ] Run the [stable publisher](RELEASING.md#5-verify-the-live-scenarios-and-publish) with a successful tag CI run and completed live evidence. Confirm it attaches all three archives, the SHA-256 manifest and both evidence files.
+- [ ] For a beta, set `--prerelease --latest=false`. State the wire protocol, tested scenarios and pending live checks in the notes.
 - [ ] Announce breaking changes (Steam compares the full mod version).
 
 ## Rollback

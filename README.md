@@ -1,6 +1,6 @@
 # Hollow Knight: Silksong Co-op
 
-![Version](https://img.shields.io/badge/Version-4.0.1-success)
+![Version](https://img.shields.io/badge/Beta-4.0.4--beta.1-orange)
 [![Core and Mod CI status](https://github.com/Nirok85/silksong-coop-mod/actions/workflows/ci.yml/badge.svg)](https://github.com/Nirok85/silksong-coop-mod/actions/workflows/ci.yml)
 
 [Русская версия](README.ru.md)
@@ -9,13 +9,13 @@ Explore Pharloom together in a two-player co-op mod for the Steam PC version of 
 
 ## Compatibility and status
 
-All players need the same mod and Steam game build. Direct UDP supports two players. Steam 3+ is experimental. See the [verification table](#verification-by-layer) for tested operating systems, transports and remaining checks.
+Use the same mod release on every client. The handshake compares the wire protocol and Unity game version (`Application.version`). Steam also compares the mod version. Steam Build ID is recorded for diagnostics and recorded in stable build CI. Direct UDP supports two players. Steam 3+ is experimental. See the [verification table](#verification-by-layer) for tested operating systems, transports and remaining checks.
 
 | Channel | Version | Wire protocol | Package |
 | --- | --- | --- | --- |
 | Stable | v4.0.1 · `3df307fa0393` | [v12](docs/protocol-v12.md) | [Stable downloads](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.1) |
-| Beta | v4.0.3-beta.2 · `fb697f344c70` | [v14](docs/protocol-v14.md) | [Beta downloads](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.3-beta.2) |
-| Development | **4.0.4** | [v15](docs/protocol-v15.md) | Built from source as `SilksongCoop_v4.0.4.zip` |
+| Beta | v4.0.4-beta.1 · `2603463b5d46` | [v15](docs/protocol-v15.md) | [Beta downloads](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.4-beta.1) |
+| Development | **4.0.4** | [v15](docs/protocol-v15.md) | Built from the current source tree as `SilksongCoop_v4.0.4.zip` |
 
 Change versions together. If you roll back, reinstall the same earlier release on each client and restore the corresponding save backup if needed.
 
@@ -24,16 +24,18 @@ Change versions together. If you roll back, reinstall the same earlier release o
 | Layer | Result | Date and revision | Scope |
 | --- | --- | --- | --- |
 | Stable v4.0.1 archives | Published · protocol v12 | 2026-11-22 · `3df307fa03939ab3048bce4a4f4073c0cf7e6724` | Downloaded full Windows and plugin-only ZIPs. Both matched their published hashes. Their DLLs report build commit `6c4efc997283e9a76bc31ce279cbc4d02137bce9` and the full ZIP includes an active config. |
-| Beta v4.0.3-beta.2 archives | Published prerelease · protocol v14 | 2026-11-30 · `fb697f344c70f12e3727137df97211cfb096ca6e` | Downloaded full, plugin-only and Thunderstore ZIPs. All matched their published hashes. |
-| Development Core and adapters | 1,916 xUnit tests, 138 adapter checks and network smoke passed | 2026-12-01 · 4.0.4 working tree based on `fb697f344c70f12e3727137df97211cfb096ca6e` | Linux, .NET 8. Includes real UDP loopback and selected Unity integration code compiled against shims. |
-| Development Mod and game bindings | Release build passed with zero warnings and errors. 41 method bindings and 7 fields verified. | 2026-12-01 · Same 4.0.4 working tree | Linux with installed Steam build 22479045. |
-| Two-client game smoke | Ready, inventory unlock and wallet recovery observed | 2026-11-29 · 4.0.3 candidate working tree. Exact SHA unavailable. | Two Windows clients, Silksong 1.0.30000, UDP loopback, disposable saves in `Tut_01`. Historical candidate evidence. |
-| Development installation | Three ZIPs passed layout, hash, DLL/PDB and config-preservation checks | 2026-12-01 · Same 4.0.4 working tree | Windows x64 full, plugin-only and Thunderstore packages. |
-| Live Steam P2P, LAN/VPN, scene, save and installation matrix | Pending for 4.0.4 | No tagged candidate available | See the [stable release matrix](docs/release-checklist.md#required-stable-release-matrix). Three-plus Steam remains experimental. |
+| Beta v4.0.4-beta.1 | Published prerelease · protocol v15 | 2026-12-01 · [2603463b5d46](https://github.com/Nirok85/silksong-coop-mod/commit/2603463b5d4665e339057be6f660659256670d4e) | Release notes report preflight against Steam build 22479045 on Linux. See [tagged beta evidence](docs/testing.md#current-beta). |
+| Historical Core and adapter baseline | 1,916 xUnit tests, 138 adapter checks and network smoke passed | 2026-12-01 · 4.0.4 working tree based on `fb697f344c70f12e3727137df97211cfb096ca6e` | Linux, .NET 8. Includes real UDP loopback and selected Unity integration code compiled against shims. |
+| Historical Mod and game binding baseline | Release build passed with zero warnings and errors. 41 method bindings and 7 fields verified. | 2026-12-01 · Same 4.0.4 working tree | Linux with installed Steam build 22479045. |
+| Two-client game smoke | Ready, inventory unlock and wallet recovery observed | 2026-11-29 · Historical 4.0.3 candidate working tree. Exact SHA unavailable. | Two Windows clients, Silksong 1.0.30000, UDP loopback, disposable saves in `Tut_01`. Historical candidate evidence. |
+| Historical development installation | Three ZIPs passed layout, hash, DLL/PDB and config-preservation checks | 2026-12-01 · Same 4.0.4 working tree | Windows x64 full, plugin-only and Thunderstore packages. |
+| Live Steam P2P, LAN/VPN, scene, save and installation matrix | Pending for v4.0.4-beta.1 | Tagged at `2603463b5d46` | See the [stable release matrix](docs/release-checklist.md#required-stable-release-matrix). Three-plus Steam remains experimental. |
 
 The installation guide covers Windows x64 with the bundled loader and Linux or macOS with platform-specific BepInEx. The runtime evidence above is specific to the tested configurations. On pull requests and beta tags, check **Mod build status** to see whether the protected runner compiled the mod. A successful game-backed build is required on stable tags.
 
 ## Installation & Updates
+
+The filenames below are for stable. For beta, download the corresponding archive from the [v4.0.4-beta.1 release](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.4-beta.1). To build the current source tree, follow the [build guide](docs/RELEASING.md).
 
 - **Windows x64 (Full package):** Close the game and extract `SilksongCoop_v4.0.1.zip` into the game installation folder. BepInEx 5.4.21 is included. Keep `winhttp.dll` next to the game executable.
 - **Existing BepInEx 5.4.x install:** Download `SilksongCoop_v4.0.1_plugin-only.zip` and place the mod DLLs in `BepInEx/plugins/SilksongCoop/`. On Linux or macOS, use the BepInEx loader appropriate for your platform.
@@ -60,9 +62,9 @@ Keybinds and gameplay options can be configured in `BepInEx/config/com.silksong.
 
 ## Save File Protection & Trust Model
 
-The development build starts with currency, inventory and supported quest flag sharing disabled. Check your save backup in the F10 menu before hosting or joining. In **Settings → Save Sharing**, choose the same optional categories on every client. Even with all categories off, the game can save changes to world objects, benches and ordinary gameplay.
+In v15, currency (rosaries, shell shards and currency rewards), inventory (unlocks, fragments and permanent upgrades), and allowlisted quest flags are off by default. Choose matching options under **F10 → Settings → Progress Sharing**. Before your first session, confirm that you made and checked a save backup. The mod only records your acknowledgment.
 
-Room codes and Steam help identify participants. Play with people you trust. Use a disposable save or [back up your save](SECURITY.md#save-protection) before playing. Published v4.0.1 and v4.0.3-beta.2 use their original sharing behavior.
+World state, enemies, bench checkpoints, ordinary gameplay, and native save fields outside those categories can change with any sharing settings. Older releases use their original sharing behavior. Play with people you trust. Use a disposable save or [make a backup](SECURITY.md#save-protection).
 
 ## Gameplay Mechanics and Limits
 

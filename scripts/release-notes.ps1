@@ -6,7 +6,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidatePattern('^\d+\.\d+\.\d+$')]
+    [ValidatePattern('^\d+\.\d+\.\d+(?:-beta\.[1-9]\d*)?$')]
     [string]$Version,
 
     [string]$ChangelogPath,
@@ -25,17 +25,18 @@ if (-not (Test-Path -LiteralPath $ChangelogPath)) {
 
 $lines = @(Get-Content -LiteralPath $ChangelogPath -Encoding UTF8)
 $escaped = [regex]::Escape($Version)
+$heading = "^## \[$escaped\] - \d{4}-\d{2}-\d{2}(?: \(historical\))?$"
 $start = -1
 $end = $lines.Count
 
 for ($i = 0; $i -lt $lines.Count; $i++) {
-    if ($lines[$i] -match "^## \[$escaped\](?:\s|$)") {
+    if ($lines[$i] -cmatch $heading) {
+        if ($start -ge 0) { throw "CHANGELOG.md has multiple release sections for $Version" }
         $start = $i + 1
         continue
     }
-    if ($start -ge 0 -and $lines[$i] -match '^## \[') {
+    if ($start -ge 0 -and $end -eq $lines.Count -and $lines[$i] -match '^## \[') {
         $end = $i
-        break
     }
 }
 

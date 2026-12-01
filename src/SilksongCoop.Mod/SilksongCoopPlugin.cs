@@ -213,7 +213,7 @@ namespace SilksongCoop.Mod
             try
             {
                 Logger.LogInfo(
-                    $"[Coop] Compatibility: game {Application.version}, Unity {Application.unityVersion}, " +
+                    $"[Coop] Compatibility: game {Application.version}, Steam build {SteamP2PTransport.InstalledGameBuild}, Unity {Application.unityVersion}, " +
                     $"mod {PluginVersion}, protocol v{NetworkProtocol.Version}, runtime {Environment.Version}");
             }
             catch (Exception ex)
@@ -257,14 +257,8 @@ namespace SilksongCoop.Mod
                 SteamMaxPlayersConfig = Config.Bind("Network", "SteamMaxPlayers", 2,
                     "Maximum Steam lobby size including yourself (2-8). Values above 2 enable the experimental full-mesh mode; death/revive and the partner HUD are still optimized for two players.");
                 SaveConnectionHistoryConfig = Config.Bind("Network", "SaveConnectionHistory", false, "Persist recent non-secret addresses and Steam lobby IDs in PlayerPrefs");
-                SyncCurrencyConfig = Config.Bind("SaveSharing", "SyncCurrency", false,
-                    "Share rosaries, shell shards and currency pickups when everyone opts in");
-                SyncInventoryConfig = Config.Bind("SaveSharing", "SyncInventory", false,
-                    "Share unlocks, fragments and permanent health, silk and needle upgrades when everyone opts in");
-                SaveBackupConfirmedConfig = Config.Bind("SaveSharing", "BackupConfirmed", false,
-                    "You have checked that a save backup exists. Make a fresh backup before playing.");
-                SyncQuestFlagsConfig = Config.Bind("SaveSharing", "SyncQuestFlags", false,
-                    "Replicate quest-related PlayerData bool/int flags changed during NPC dialogue (best-effort; disable if a quest misbehaves)");
+                (SyncCurrencyConfig, SyncInventoryConfig, SyncQuestFlagsConfig, SaveBackupConfirmedConfig) =
+                    SaveSharingConfiguration.Bind(Config);
                 LanguageConfig = Config.Bind("UI", "Language", "Auto",
                     new ConfigDescription("UI language: Auto (system), English or Russian",
                         new AcceptableValueList<string>("Auto", "English", "Russian")));

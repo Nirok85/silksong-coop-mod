@@ -249,6 +249,24 @@ namespace SilksongCoop.Mod.Networking
             }
         }
 
+        internal static string InstalledGameBuild
+        {
+            get
+            {
+                try
+                {
+                    if (IsSteamAvailable && SteamApps.GetAppBuildId() is > 0 and var build)
+                        return build.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                }
+                catch
+                {
+                    // Steam may be unavailable before the game initializes its API.
+                }
+
+                return "unavailable";
+            }
+        }
+
         #endregion // Events and Properties
 
         #region Construction

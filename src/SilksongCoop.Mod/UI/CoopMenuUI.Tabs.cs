@@ -179,30 +179,34 @@ namespace SilksongCoop.Mod.UI
         private void DrawSaveSharingPanel(SilksongCoopPlugin plugin)
         {
             GUILayout.BeginVertical(Skin.box);
-            GUILayout.Label(Loc.T("SAVE SHARING"), _styleTitle ?? Skin.label);
-            var warning = new GUIStyle(Skin.label) { wordWrap = true };
-            GUILayout.Label(Loc.T("Co-op can change world state and bench checkpoints in your save. Back up your save before playing."), warning);
-            GUILayout.Label(Loc.T("Steam and secret room codes authenticate connections. Play with people you trust."), warning);
-            GUILayout.Label(Loc.T("Every player must choose the same options. Change them between sessions."), warning);
+            GUILayout.Label(Loc.T("Progress Sharing"), _styleTitle ?? Skin.label);
+            var wrapped = new GUIStyle(Skin.label) { wordWrap = true };
+            GUILayout.Label(Loc.T("Choose which progress to share with other players."), wrapped);
+            GUILayout.Label(Loc.T("World changes and bench checkpoints can be saved separately from these settings."), wrapped);
+            GUILayout.Label(Loc.T("Every player must choose the same options. Change them between sessions."), wrapped);
 
+            var toggleStyle = new GUIStyle(Skin.toggle) { wordWrap = true };
             bool wasEnabled = GUI.enabled;
             var stage = plugin.SessionLifecycle?.CurrentAttempt.Stage;
             GUI.enabled = wasEnabled && (_sessionState?.IsConnected != true &&
                 (stage is null or SessionAttemptStage.Idle or SessionAttemptStage.Failed or SessionAttemptStage.Cancelled));
-            DrawSaveToggle(plugin.SaveBackupConfirmedConfig, "I checked that I have a backup of my save");
-            DrawSaveToggle(plugin.SyncCurrencyConfig, "Share rosaries, shell shards and currency pickups");
-            DrawSaveToggle(plugin.SyncInventoryConfig, "Share unlocks, fragments and permanent upgrades");
-            DrawSaveToggle(plugin.SyncQuestFlagsConfig, "Share supported quest flags");
+            DrawSaveToggle(plugin.SaveBackupConfirmedConfig, "Save backup", "I made and checked a backup of my save", toggleStyle);
+            GUILayout.Label(Loc.T("The mod does not create or verify the backup."), wrapped);
+            DrawSaveToggle(plugin.SyncCurrencyConfig, "Currency sharing", "Share rosaries, shell shards and currency rewards from pickups and gameplay", toggleStyle);
+            DrawSaveToggle(plugin.SyncInventoryConfig, "Inventory sharing", "Share unlocks, fragments and permanent upgrades", toggleStyle);
+            DrawSaveToggle(plugin.SyncQuestFlagsConfig, "Quest flag sharing", "Share only allowlisted PlayerData flags", toggleStyle);
             GUI.enabled = wasEnabled;
+            GUILayout.Label(Loc.T("These options do not disable world changes, bench checkpoints, ordinary gameplay, or saves outside the listed categories."), wrapped);
 
             GUILayout.EndVertical();
             GUILayout.Space(8);
         }
 
-        private static void DrawSaveToggle(BepInEx.Configuration.ConfigEntry<bool>? entry, string label)
+        private static void DrawSaveToggle(BepInEx.Configuration.ConfigEntry<bool>? entry, string title, string label, GUIStyle style)
         {
             if (entry == null) return;
-            bool value = GUILayout.Toggle(entry.Value, Loc.T(label));
+            GUILayout.Label(Loc.T(title));
+            bool value = GUILayout.Toggle(entry.Value, Loc.T(label), style);
             if (value != entry.Value) entry.Value = value;
         }
 

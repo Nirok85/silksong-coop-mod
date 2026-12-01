@@ -139,7 +139,7 @@ above document selected scenarios and are not a test count.
 
 ## 5. Historical campaign metrics
 
-The counts below are from the test consolidation campaign. See the [4.0.3
+The counts below are from the test consolidation campaign. See the historical [4.0.3
 candidate verification](docs/testing.md#candidate-verification) for a later run.
 
 | Suite / Tier | Category | Minimum Required | Delivered Count | Status |

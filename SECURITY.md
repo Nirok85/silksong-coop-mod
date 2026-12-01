@@ -13,19 +13,28 @@ Silksong Co-op is a **trust-based peer-to-peer** cooperative mod without dedicat
 
 ### What can affect a save
 
-- In 4.0.4 and later, currency, inventory and supported quest flags are separate opt-in settings under **F10 → Settings → Save Sharing**. These options require matching choices on every client. Inventory also controls permanent health, silk and needle upgrades. Earlier releases use their original sharing behavior.
 - Silksong can persist world state, bench checkpoints and ordinary gameplay after a co-op session. Enabled sharing categories can also change the active save.
 - Room-code authentication and Steam identity help verify a connection. Play only with people you trust. A connected player can affect gameplay and any categories you chose to share.
 
 ### Save protection
 
-Before hosting or joining on 4.0.4, check your backup and confirm it in the co-op menu. The confirmation records your check. Save copies remain under your control.
+For protocol v15, **F10 → Settings → Progress Sharing** controls three opt-in categories. Every player must choose the same options.
+
+- **Currency** covers rosaries, shell shards and currency rewards.
+- **Inventory** covers unlocks, fragments and permanent health, silk and needle upgrades.
+- **Quest flags** covers allowlisted `PlayerData` fields.
+
+World state, enemies, bench checkpoints, ordinary gameplay and native save fields outside those categories may still change with all three options off. Older releases use their original sharing behavior.
+
+Use a disposable save or make a copy with the game closed. Confirm in the co-op menu that you created and checked your backup. The mod records your acknowledgment. You create, check and restore the backup yourself.
+
+Save locations
 
 - **Windows:** `%USERPROFILE%\AppData\LocalLow\Team Cherry\Hollow Knight Silksong\`
 - **Linux:** `~/.config/unity3d/Team Cherry/Hollow Knight Silksong/`
 - **macOS:** `~/Library/Application Support/Team Cherry/Hollow Knight Silksong/`
 
-Use a disposable copy for testing. If you need to restore a backup, close the game on all clients first.
+Close the game on all clients before restoring a backup.
 
 ## Transport Security
 

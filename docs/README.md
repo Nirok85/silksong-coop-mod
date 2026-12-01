@@ -4,15 +4,15 @@ Welcome to the Silksong Co-op documentation hub.
 
 User-facing setup instructions and guides are located in the [English README](../README.md) and [Russian README](../README.ru.md).
 
-## Current Release Status (v4.0.1 / Protocol v12)
+## Release channels
 
-- **Mod Version**: `4.0.1`
-- **Protocol**: [v12](protocol-v12.md) (binary wire format)
-- **Target Game**: Steam PC release of *Hollow Knight: Silksong* (see [Game Compatibility](game-compatibility.md))
-- **Release Notes**: [CHANGELOG.md](../CHANGELOG.md)
-- **Release Preflight**: [Release Checklist](release-checklist.md) and [Packaging Guide](RELEASING.md)
+| Channel | Version | Wire protocol | Package |
+| --- | --- | --- | --- |
+| Stable | v4.0.1 · `3df307fa0393` | [v12](protocol-v12.md) | [Stable downloads](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.1) |
+| Beta | v4.0.4-beta.1 · `2603463b5d46` | [v15](protocol-v15.md) | [Beta downloads](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.4-beta.1) |
+| Development | **4.0.4** | [v15](protocol-v15.md) | Built from the current source tree |
 
-The development build is `4.0.4` and uses [protocol v15](protocol-v15.md). See [verification by build and layer](../README.md#verification-by-layer) for all current results.
+Live validation for v4.0.4-beta.1 is incomplete. See the [tagged beta evidence](testing.md#current-beta) and [release checklist](release-checklist.md).
 
 ---
 
@@ -23,8 +23,8 @@ Core architectural and operational specifications governing current development:
 | Document | Purpose |
 |---|---|
 | [Architecture](architecture.md) | System overview, module decomposition (`Core` vs `Mod`), transport abstraction, and data flow. |
-| [Protocol v15](protocol-v15.md) | Development wire protocol and opt-in save sharing. |
-| [Protocol v14](protocol-v14.md) | Wire protocol for the 4.0.3 beta and its ordered World catch-up. |
+| [Protocol v15](protocol-v15.md) | Current beta and development wire protocol with opt-in progress sharing. |
+| [Protocol v14](protocol-v14.md) | Historical wire protocol for the 4.0.3 beta and its ordered World catch-up. |
 | [Protocol v12](protocol-v12.md) | Wire protocol for published versions 4.0.0 and 4.0.1. |
 | [State Authority](state-authority.md) | Host authority model, distributed entity replication, pickup deduplication, and revision ledgers. |
 | [Co-op Invariants](coop-invariants.md) | Historical implementation checklist with links to the current rules. |
@@ -48,8 +48,8 @@ Recent verification milestones, test infrastructure specifications, and active c
 | Document | Date | Description |
 |---|---|---|
 | [Current verification](../README.md#verification-by-layer) | Current | Coverage and evidence by build, commit and platform. |
-| [Candidate verification](testing.md#candidate-verification) | 2026-11-29 | Historical 4.0.3 working tree evidence. |
-| [Audit](audit-2026-11-29.md) · [Sol plan](plan-sol-2026-11-29.md) · [Hydrogen plan](plan-hydrogen-2026-11-29.md) | 2026-11-29 | Audit findings and acceptance criteria for the 4.0.3 candidate. |
+| [Historical candidate verification](testing.md#candidate-verification) | 2026-11-29 | Historical 4.0.3 working tree evidence. |
+| [Audit](audit-2026-11-29.md) · [Sol plan](plan-sol-2026-11-29.md) · [Hydrogen plan](plan-hydrogen-2026-11-29.md) | 2026-11-29 | Historical audit findings and acceptance criteria for the 4.0.3 candidate. |
 | [Audit findings registry](audit-findings-2026-11-28.md) | 2026-11-28 | Findings and verification from the prior audit. |
 | [Stability Integration Review](stability-integration-review-2026-11-24.md) | 2026-11-24 | Branch integration, release gate fixes and test evidence. |
 | [Stability Plan Verification](stability-plan-verification-2026-11-23.md) | 2026-11-23 | Earlier stability verification and a template for the live test matrix. |

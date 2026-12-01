@@ -1,20 +1,25 @@
 # Changelog
 
-## [4.0.4] - 2026-12-01 (beta.1)
+## [Unreleased]
+
+- Clarify the save backup acknowledgment and which progress categories can be shared.
+- Report the Steam Build ID in startup and exported diagnostics when Steam makes it available.
+
+## [4.0.4-beta.1] - 2026-12-01
 
 - The first co-op session requires confirmation that you checked your save backup. Currency, inventory and supported quest flags are separate opt-in options in the co-op menu.
 - Protocol v15 checks that peers chose the same save-sharing options. Install the same build and choose matching settings on every client.
 - Stable tags require a successful game-backed build. The release process verifies the exact CI archives and a manual test record before publishing.
 
-## [4.0.3] - 2026-11-30 (beta.2)
+This prerelease requires matching v15 clients. Release preflight passed against Steam build 22479045 on Linux. Live Steam P2P, LAN/VPN and the full in-game matrix remain pending.
 
-### Beta 2
+## [4.0.3-beta.2] - 2026-11-30 (historical)
 
 - Reject UDP room codes with port zero in every recognized form, including codes pasted without a prefix or hyphens.
 - Reject negative packet rate-limit capacity and keep authentication challenges private by returning independent copies.
 - Clarify UDP troubleshooting and use the host's configured port when checking firewall or forwarding rules.
 
-### Beta 1
+## [4.0.3-beta.1] - 2026-11-29 (historical)
 
 - [Protocol v14](docs/protocol-v14.md) adds an ordered World catch-up marker after the initial quest and world replay. Update all peers together.
 - Replay guest quest flags and bench checkpoints for late joiners. Wait for the tool and crest manager before completing the initial inventory.
@@ -25,7 +30,7 @@
 - Local testing with two game clients on Windows verified UDP readiness, inventory sync and wallet recovery after reconnect. Live Steam P2P remains pending.
 - Install the same build on every peer. To roll back, reinstall v4.0.1 on every peer and use the corresponding save backup if needed.
 
-## [4.0.2] (unreleased)
+## [Historical development] - Unpublished 4.0.2
 
 - Development builds use [protocol v13](docs/protocol-v13.md). Update all peers together. v13 adds the origin scene to world-event packets and keeps deferred currency transactions in arrival order across save loading.
 - Identify mask and silk spool pickups when the source is available. Replay inventory, quest changes and lifecycle state after temporary send failures or same-save reconnects.
