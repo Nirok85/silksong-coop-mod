@@ -144,6 +144,9 @@ namespace SilksongCoop.Mod.Diagnostics
             text.AppendLine($"ReviveCooldownSeconds: {plugin.ReviveCooldownConfig?.Value}");
             text.AppendLine($"ReviveHealthPercent: {plugin.ReviveHealthPercentConfig?.Value}");
             text.AppendLine($"ReviveInvulnerabilitySeconds: {plugin.ReviveInvulnerabilityConfig?.Value}");
+            text.AppendLine($"SaveSharing: {plugin.SessionSaveSharing}");
+            text.AppendLine($"SyncCurrency: {plugin.SyncCurrencyConfig?.Value}");
+            text.AppendLine($"SyncInventory: {plugin.SyncInventoryConfig?.Value}");
             text.AppendLine($"SyncQuestFlags: {plugin.SyncQuestFlagsConfig?.Value}");
             text.AppendLine($"EnablePlayer2DashTrail: {plugin.EnablePlayer2DashTrailConfig?.Value}");
             text.AppendLine($"Player2HueShift: {plugin.Player2HueShiftConfig?.Value}");

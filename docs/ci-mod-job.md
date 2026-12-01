@@ -8,9 +8,10 @@ variable `SILKSONG_MOD_RUNNER_ENABLED` is set to the exact string `true`. With
 the variable absent or false, GitHub skips the job so CI does not wait
 indefinitely for a missing runner.
 
-On a release tag, enabling the runner makes the `mod-status` gate require a
-successful Mod build. When the variable is absent, CI records an opt-in skip.
-In that case record a manual build of the exact release commit before publishing.
+For stable tags `vX.Y.Z`, `mod-status` always requires a successful game-backed
+Mod job. A skipped, queued, failed or cancelled run cannot authorize a stable
+release. Pull requests and beta tags show when the Mod job is skipped.
+Use `require_mod` to make the step mandatory on a manual run.
 
 Register a self-hosted Linux runner with labels `self-hosted`, `linux`, and
 `silksong`, PowerShell, and access to the installed game. Set repository
@@ -18,7 +19,11 @@ variables `SILKSONG_MOD_RUNNER_ENABLED=true` and `SILKSONG_MANAGED_DIR` to the
 absolute managed assembly directory outside the checkout. Restrict the
 `silksong-mod-build` environment to protected `master` and trusted release tags
 matching `v*`. The workflow then runs
-the full release preflight, including Mod/Core builds and tests.
+the full release preflight, including Mod/Core builds, game binding checks and
+tests. Set `SILKSONG_GAME_BUILD` to the installed Steam build ID for stable
+tags. CI records the configured ID and independently hashes the installed game assembly. For those tags, the job verifies all three archives and uploads
+`silksong-stable` with the game assembly SHA-256, release commit, platform and
+archive manifest hash.
 
 A skipped job means the game build was not checked. A successful build does not
 exercise Unity or Steam. Use the live scenarios in the [release checklist](release-checklist.md)

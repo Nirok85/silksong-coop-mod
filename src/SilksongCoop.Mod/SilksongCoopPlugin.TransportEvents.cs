@@ -151,7 +151,9 @@ namespace SilksongCoop.Mod
                         // sequences/counter state that reject fresh updates.
                         InventorySync?.ResetPeerState(peer);
                         PacketRouter?.ClearPeer(peer);
-                        MenuUI?.SetStatusMessage(Loc.T("Player left: {0}", peer.DisplayName));
+                        MenuUI?.SetStatusMessage(reason == DisconnectReason.SaveSharingMismatch
+                            ? Loc.T("Save sharing settings differ. Choose the same options on each client.")
+                            : Loc.T("Player left: {0}", peer.DisplayName));
                         return;
                     }
 
@@ -248,7 +250,8 @@ namespace SilksongCoop.Mod
                     bool creatingLobby = _sessionService?.CurrentAttempt.Stage == SessionAttemptStage.CreatingLobby;
                     if (autoReconnect && !wasHost && !creatingLobby && !string.IsNullOrEmpty(reconnectTarget) &&
                         reason != DisconnectReason.GracefulDisconnect && reason != DisconnectReason.PeerDisconnected &&
-                        reason != DisconnectReason.None && reason != DisconnectReason.VersionMismatch)
+                        reason != DisconnectReason.None && reason != DisconnectReason.VersionMismatch &&
+                        reason != DisconnectReason.SaveSharingMismatch)
                     {
                         if (_reconnectAttempts < maxAttempts)
                         {
@@ -268,6 +271,8 @@ namespace SilksongCoop.Mod
                         }
                     }
 
+                    if (reason == DisconnectReason.SaveSharingMismatch)
+                        MenuUI?.SetStatusMessage(Loc.T("Save sharing settings differ. Choose the same options on each client."));
                     _sessionService?.OnTransportEnded(transport, reason, stillHosting);
                 }
                 catch (Exception ex)

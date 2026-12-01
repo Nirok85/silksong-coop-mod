@@ -86,16 +86,19 @@ namespace SilksongCoop.Mod.Services
         private bool _resyncPending;
         private readonly Dictionary<string, QuestFlagValue> _authoredChanges = new(StringComparer.Ordinal);
 
-        public QuestStateSyncManager(SilksongCoopPlugin plugin)
+        public QuestStateSyncManager(SilksongCoopPlugin plugin, Func<NetworkPeerId, bool> canShare)
         {
             _plugin = plugin ?? throw new ArgumentNullException(nameof(plugin));
+            _canShare = canShare;
             CacheQuestFields();
         }
 
         /// <summary>Number of PlayerData fields that can participate in quest sync.</summary>
         public int TrackedFieldCount => _boolFields.Count + _intFields.Count;
 
-        private bool Enabled => _plugin.SyncQuestFlagsConfig?.Value ?? true;
+        private readonly Func<NetworkPeerId, bool> _canShare;
+
+        private bool Enabled => (_plugin.SessionSaveSharing & SaveSharing.QuestFlags) != 0;
 
         private bool CanSync =>
             Enabled &&
@@ -602,20 +605,23 @@ namespace SilksongCoop.Mod.Services
                 return PacketSender.SendTo(transport, target.Value, packet, DeliveryMethod.ReliableOrdered,
                     NetworkChannels.World, QuestStatePacket.MaxEncodedBytes, logContext: "[QuestSync]", diagnostics: null);
             }
-            if (PacketSender.SendToAll(transport, packet, DeliveryMethod.ReliableOrdered,
-                    NetworkChannels.World, QuestStatePacket.MaxEncodedBytes, diagnostics: null, logContext: "[QuestSync]"))
-                return true;
-
             var peers = _plugin.SessionState?.RemotePeerIds;
-            if (peers != null)
+            if (peers == null) return false;
+
+            bool accepted = true;
+            foreach (var peer in peers)
             {
-                foreach (var peer in peers)
-                {
-                    var replay = GetQuestReplay(peer);
-                    foreach (var entry in entries) replay.Enqueue(entry.Key);
-                }
+                // Initial catch-up will replay the journal to matching peers.
+                if (!_canShare(peer)) continue;
+                if (PacketSender.SendTo(transport, peer, packet, DeliveryMethod.ReliableOrdered,
+                        NetworkChannels.World, QuestStatePacket.MaxEncodedBytes, diagnostics: null, logContext: "[QuestSync]"))
+                    continue;
+
+                accepted = false;
+                var replay = GetQuestReplay(peer);
+                foreach (var entry in entries) replay.Enqueue(entry.Key);
             }
-            return false;
+            return accepted;
         }
 
         private void CacheQuestFields()

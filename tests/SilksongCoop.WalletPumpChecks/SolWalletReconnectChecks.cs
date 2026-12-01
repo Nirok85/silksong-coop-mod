@@ -54,7 +54,7 @@ internal static partial class Program
         fixture.Coordinator.ResetPeerState(A);
         fixture.Coordinator.ResetPeerReadiness();
         fixture.Step(0.5f);
-        fixture.Coordinator.HandlePeerReady(A, guestSave);
+        fixture.Coordinator.HandlePeerReady(A, guestSave, fixture.Sharing);
         var replacementSeed = fixture.Sender.Calls.Last().Seed;
         Require(fixture.Sender.Calls.Count == 2 && replacementSeed.Rosaries == 45 &&
             replacementSeed.Includes(A, CurrencyType.Rosaries, received.PickupUniqueId),

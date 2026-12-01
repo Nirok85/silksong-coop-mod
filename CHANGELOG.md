@@ -1,5 +1,11 @@
 # Changelog
 
+## [4.0.4] - 2026-12-01 (beta.1)
+
+- The first co-op session requires confirmation that you checked your save backup. Currency, inventory and supported quest flags are separate opt-in options in the co-op menu.
+- Protocol v15 checks that peers chose the same save-sharing options. Install the same build and choose matching settings on every client.
+- Stable tags require a successful game-backed build. The release process verifies the exact CI archives and a manual test record before publishing.
+
 ## [4.0.3] - 2026-11-30 (beta.2)
 
 ### Beta 2

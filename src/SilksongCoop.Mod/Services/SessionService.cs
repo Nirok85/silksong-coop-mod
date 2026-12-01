@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Threading.Tasks;
 using SilksongCoop.Core.Events;
+using SilksongCoop.Core.Localization;
 using SilksongCoop.Core.Networking;
 using SilksongCoop.Core.State;
 using SilksongCoop.Mod.Networking;
@@ -132,6 +133,7 @@ namespace SilksongCoop.Mod.Services
         {
             var udp = _transports.UdpTransport;
             if (udp == null) return Reject("UDP transport not available.");
+            if (!_plugin.SaveBackupConfirmed) return Reject(Loc.T("Check your save backup in the co-op menu before connecting."));
             if (_plugin.SessionBindingError is string bindingError) return Reject(bindingError);
             if (!TryParseUdpTarget(input, out var parsed, out var error)) return Reject(error!);
             var target = parsed!;
@@ -199,10 +201,12 @@ namespace SilksongCoop.Mod.Services
         private SessionAttempt Start(INetworkTransport transport, string? address, SessionAttemptStage stage,
             Action open, bool reconnecting = false, long id = 0)
         {
+            if (!_plugin.SaveBackupConfirmed) return Reject(Loc.T("Check your save backup in the co-op menu before connecting."));
             if (_plugin.SessionBindingError is string bindingError) return Reject(bindingError);
             AbandonResolution();
             if (!reconnecting) _plugin.CancelReconnect();
             CloseCurrent(DisconnectReason.GracefulDisconnect, respawnSpectator: false);
+            _plugin.BeginSaveSharing();
             SelectTransport(transport);
             _attemptTransport = transport;
             if (id == 0) id = ++_nextId;
@@ -241,7 +245,7 @@ namespace SilksongCoop.Mod.Services
 
             SetStage(stillHosting ? SessionAttemptStage.Hosting :
                 reason == DisconnectReason.GracefulDisconnect ? SessionAttemptStage.Cancelled : SessionAttemptStage.Failed,
-                stillHosting || reason == DisconnectReason.GracefulDisconnect ? null : reason.ToString());
+                stillHosting || reason == DisconnectReason.GracefulDisconnect ? null : DisconnectMessage(reason));
         }
 
         public void Disconnect(DisconnectReason reason = DisconnectReason.GracefulDisconnect) =>
@@ -250,16 +254,21 @@ namespace SilksongCoop.Mod.Services
         internal void Disconnect(DisconnectReason reason, bool respawnSpectator)
         {
             AbandonResolution();
-            if (reason == DisconnectReason.GracefulDisconnect) _plugin.CancelReconnect();
+            if (reason is DisconnectReason.GracefulDisconnect or DisconnectReason.SaveSharingMismatch) _plugin.CancelReconnect();
             CloseCurrent(reason, respawnSpectator);
             if (CurrentAttempt.Stage != SessionAttemptStage.Idle &&
                 CurrentAttempt.Stage != SessionAttemptStage.Failed &&
                 CurrentAttempt.Stage != SessionAttemptStage.Cancelled)
             {
                 SetStage(reason == DisconnectReason.GracefulDisconnect ? SessionAttemptStage.Cancelled : SessionAttemptStage.Failed,
-                    reason == DisconnectReason.GracefulDisconnect ? null : reason.ToString());
+                    reason == DisconnectReason.GracefulDisconnect ? null : DisconnectMessage(reason));
             }
         }
+
+        private static string DisconnectMessage(DisconnectReason reason) =>
+            reason == DisconnectReason.SaveSharingMismatch
+                ? Loc.T("Save sharing settings differ. Choose the same options on each client.")
+                : reason.ToString();
 
         internal void SwitchTransport(INetworkTransport transport)
         {

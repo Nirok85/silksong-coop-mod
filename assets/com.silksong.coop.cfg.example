@@ -23,10 +23,17 @@ ReviveHealthPercent = 0.5
 ## Default value: 2.5
 ReviveInvulnerabilitySeconds = 2.5
 
-## Replicate quest-related PlayerData bool/int flags changed during NPC dialogue (best-effort)
-## Setting type: Boolean
-## Default value: true
-SyncQuestFlags = true
+[SaveSharing]
+
+## Confirm in the co-op menu after checking that you have a backup.
+# Default value: false
+BackupConfirmed = false
+
+## Optional save changes. Use the same settings on each client.
+# Default value: false
+SyncCurrency = false
+SyncInventory = false
+SyncQuestFlags = false
 
 [Keybinds]
 

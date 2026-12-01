@@ -34,3 +34,16 @@ Steam paths:
 The full "SilksongCoop_v__VERSION__.zip" bundles the BepInEx 5.4.21 x64
 loader for WINDOWS only. Do not use it as a loader on Linux/macOS; use this
 plugin-only archive with the Unix BepInEx package instead.
+
+Update or roll back
+-------------------
+Close the game on every client. Make a separate copy of the active save and
+BepInEx/config/com.silksong.coop.cfg. Move the old SilksongCoop plugin folder
+outside BepInEx/plugins. Check that the plugins tree contains no loose copies of
+SilksongCoop.Mod.dll or SilksongCoop.Core.dll from older installs. Install both
+DLLs from the new archive together. Use the plugin-only ZIP if BepInEx is
+already installed. Verify the startup version in BepInEx/LogOutput.log.
+
+Choose the same mod release and game build for every client. The release page
+labels beta builds as prereleases. When rolling back, reinstall the previous
+release on each client and restore its save backup if needed.

@@ -18,6 +18,8 @@ namespace SilksongCoop.Mod
         public ConfigPort DefaultUdpPortConfig { get; } = new();
         public TestHandshake HandshakeCoordinator { get; } = new();
         public string? SessionBindingError { get; set; }
+        public bool SaveBackupConfirmed { get; set; } = true;
+        public void BeginSaveSharing() { }
         public INetworkTransport? Transport { get; private set; }
         public int CleanupCalls { get; private set; }
         public int ReconnectCancellations { get; private set; }

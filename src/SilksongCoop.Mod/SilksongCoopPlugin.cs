@@ -46,7 +46,7 @@ namespace SilksongCoop.Mod
         #region Plugin Constants and Static Members
         public const string PluginGuid = "com.silksong.coop";
         public const string PluginName = "Silksong Co-op Multiplayer";
-        public const string PluginVersion = "4.0.3";
+        public const string PluginVersion = "4.0.4";
 
         public static SilksongCoopPlugin? Instance { get; private set; }
         /// <summary>
@@ -91,7 +91,10 @@ namespace SilksongCoop.Mod
         public BepInEx.Configuration.ConfigEntry<int>? MaxReconnectAttemptsConfig;
         public BepInEx.Configuration.ConfigEntry<int>? SteamMaxPlayersConfig;
         public BepInEx.Configuration.ConfigEntry<bool>? SaveConnectionHistoryConfig;
-        public BepInEx.Configuration.ConfigEntry<bool>? SyncQuestFlagsConfig;
+        public ConfigEntry<bool>? SyncCurrencyConfig;
+        public ConfigEntry<bool>? SyncInventoryConfig;
+        public ConfigEntry<bool>? SyncQuestFlagsConfig;
+        public ConfigEntry<bool>? SaveBackupConfirmedConfig;
         public BepInEx.Configuration.ConfigEntry<string>? LanguageConfig;
         public BepInEx.Configuration.ConfigEntry<bool>? OnboardingCompletedConfig;
         #endregion
@@ -99,10 +102,23 @@ namespace SilksongCoop.Mod
         private readonly Dictionary<NetworkPeerId, RemoteSceneSequence> _remoteScenes = new();
         private readonly Dictionary<NetworkPeerId, bool> _walletPeerBootstrapCompleted = new();
 
-        internal bool CanTrackCurrency => SessionState?.IsConnected == true ||
+        internal SaveSharing SessionSaveSharing { get; private set; }
+
+        internal bool SaveBackupConfirmed => SaveBackupConfirmedConfig?.Value == true;
+
+        internal void BeginSaveSharing()
+        {
+            SessionSaveSharing =
+                (SyncCurrencyConfig?.Value == true ? SaveSharing.Currency : SaveSharing.None) |
+                (SyncInventoryConfig?.Value == true ? SaveSharing.Inventory : SaveSharing.None) |
+                (SyncQuestFlagsConfig?.Value == true ? SaveSharing.QuestFlags : SaveSharing.None);
+        }
+
+        internal bool CanTrackCurrency => (SessionSaveSharing & SaveSharing.Currency) != 0 &&
+            (SessionState?.IsConnected == true ||
             (HandshakeCoordinator?.WalletSave != null && ReferenceEquals(HandshakeCoordinator.WalletSave, PlayerData.instance) &&
              (_reconnectPending || (SessionState?.CurrentRoomCode != null &&
-                                    SessionState.CurrentRoomCode == HandshakeCoordinator.WalletRoom)));
+                                    SessionState.CurrentRoomCode == HandshakeCoordinator.WalletRoom))));
         private uint _sceneGeneration;
         private int? _departedSceneHandle;
 
@@ -241,7 +257,13 @@ namespace SilksongCoop.Mod
                 SteamMaxPlayersConfig = Config.Bind("Network", "SteamMaxPlayers", 2,
                     "Maximum Steam lobby size including yourself (2-8). Values above 2 enable the experimental full-mesh mode; death/revive and the partner HUD are still optimized for two players.");
                 SaveConnectionHistoryConfig = Config.Bind("Network", "SaveConnectionHistory", false, "Persist recent non-secret addresses and Steam lobby IDs in PlayerPrefs");
-                SyncQuestFlagsConfig = Config.Bind("Gameplay", "SyncQuestFlags", true,
+                SyncCurrencyConfig = Config.Bind("SaveSharing", "SyncCurrency", false,
+                    "Share rosaries, shell shards and currency pickups when everyone opts in");
+                SyncInventoryConfig = Config.Bind("SaveSharing", "SyncInventory", false,
+                    "Share unlocks, fragments and permanent health, silk and needle upgrades when everyone opts in");
+                SaveBackupConfirmedConfig = Config.Bind("SaveSharing", "BackupConfirmed", false,
+                    "You have checked that a save backup exists. Make a fresh backup before playing.");
+                SyncQuestFlagsConfig = Config.Bind("SaveSharing", "SyncQuestFlags", false,
                     "Replicate quest-related PlayerData bool/int flags changed during NPC dialogue (best-effort; disable if a quest misbehaves)");
                 LanguageConfig = Config.Bind("UI", "Language", "Auto",
                     new ConfigDescription("UI language: Auto (system), English or Russian",
@@ -366,7 +388,7 @@ namespace SilksongCoop.Mod
             DontDestroyOnLoad(enemySyncGo);
             EnemySync = enemySyncGo.AddComponent<EnemySyncController>();
             EnemySync.Initialize(this);
-            QuestStateSync = new QuestStateSyncManager(this);
+            QuestStateSync = new QuestStateSyncManager(this, peer => HandshakeCoordinator?.CanShareWith(peer, SaveSharing.QuestFlags) == true);
 
             // Create orchestrator services that own the network hot-path and sync callbacks.
             // They subscribe to EventBus events raised by SessionService/TransportService.
@@ -396,7 +418,7 @@ namespace SilksongCoop.Mod
                         sessionService, VitalsSync, DeathCoordinator, InventorySync,
                         QuestStateSync, EnemySync, ReviveCoordinator, InventoryCoordinator,
                         () => _vitalsSyncManager, () => ActiveTransport, () => MenuUI?.Diagnostics, () => IsSaveReady,
-                        reason => DisconnectFromSession(reason));
+                        reason => DisconnectFromSession(reason), () => SessionSaveSharing);
                     PacketRouter = new Coordinators.IncomingPacketRouter(
                         sessionService, HandshakeCoordinator, ReviveCoordinator,
                         InventoryCoordinator, VitalsSync, DeathCoordinator,
@@ -419,7 +441,8 @@ namespace SilksongCoop.Mod
 
                     var inventoryActions = Container.Resolve<IInventoryGameplayActions>();
                     var reviveActions = Container.Resolve<IReviveGameplayActions>();
-                    _inventorySyncManager = new InventorySyncManager(sessionService, transportService, inventoryActions, InventorySync);
+                    _inventorySyncManager = new InventorySyncManager(sessionService, transportService, inventoryActions, InventorySync,
+                        peer => HandshakeCoordinator?.CanShareWith(peer, SaveSharing.Inventory) == true);
                     _deathSyncManager = new DeathSyncManager(sessionService, transportService, reviveActions, DeathCoordinator,
                         HandshakeCoordinator.HasQueuedLifecycle, reason => DisconnectFromSession(reason));
                     _desyncDetector = new Core.State.DesyncDetector(EventBus!);
@@ -825,9 +848,16 @@ namespace SilksongCoop.Mod
         public void BroadcastInitialInventory(NetworkPeerId? targetPeer)
         {
             if (targetPeer.HasValue)
-                InventoryCoordinator?.BroadcastInitialInventory(targetPeer.Value);
+            {
+                if (HandshakeCoordinator?.CanShareWith(targetPeer.Value, SaveSharing.Inventory) == true)
+                    InventoryCoordinator?.BroadcastInitialInventory(targetPeer.Value);
+            }
             else if (SessionState?.RemotePeerIds is { } peers)
-                foreach (var peer in peers) InventoryCoordinator?.BroadcastInitialInventory(peer);
+            {
+                foreach (var peer in peers)
+                    if (HandshakeCoordinator?.CanShareWith(peer, SaveSharing.Inventory) == true)
+                        InventoryCoordinator?.BroadcastInitialInventory(peer);
+            }
         }
 
         public void ApplyRemoteItemUnlock(string itemId, ItemCategory category) => InventoryCoordinator?.ApplyRemoteItemUnlock(itemId, category);
@@ -989,7 +1019,10 @@ namespace SilksongCoop.Mod
                     _pendingSteamLobbyJoin = null;
                     var attempt = _sessionService?.JoinSteam(lobbyId.ToString());
                     if (attempt?.Stage == SessionAttemptStage.Failed)
+                    {
                         Logger.LogWarning($"[Coop] Failed to join pending Steam lobby: {attempt.Value.Error}");
+                        MenuUI?.SetStatusMessage(attempt.Value.Error ?? string.Empty);
+                    }
                 }
 
                 SessionState?.AdvanceTick();
@@ -1074,9 +1107,14 @@ namespace SilksongCoop.Mod
 
             // Only shared state may be part of the checksum: per-player health and position
             // legitimately differ between peers and would report a desync on every tick.
-            int sharedRosaries = VitalsSync?.SharedRosaries ?? 0;
-            int sharedShards = VitalsSync?.SharedShellShards ?? 0;
-            string signature = $"{scene}|{pd?.maxHealth ?? 0}|{pd?.nailUpgrades ?? 0}|{pd?.silkMax ?? 0}|{sharedRosaries}|{sharedShards}";
+            bool currencyShared = (SessionSaveSharing & SaveSharing.Currency) != 0;
+            bool inventoryShared = (SessionSaveSharing & SaveSharing.Inventory) != 0;
+            int sharedRosaries = currencyShared ? VitalsSync?.SharedRosaries ?? 0 : 0;
+            int sharedShards = currencyShared ? VitalsSync?.SharedShellShards ?? 0 : 0;
+            int maxHealth = inventoryShared ? pd?.maxHealth ?? 0 : 0;
+            int needle = inventoryShared ? pd?.nailUpgrades ?? 0 : 0;
+            int maxSilk = inventoryShared ? pd?.silkMax ?? 0 : 0;
+            string signature = $"{scene}|{maxHealth}|{needle}|{maxSilk}|{sharedRosaries}|{sharedShards}";
             uint checksum = _desyncDetector.ComputeChecksumValue(signature);
 
             _desyncDetector.Update(now, checksum, round);

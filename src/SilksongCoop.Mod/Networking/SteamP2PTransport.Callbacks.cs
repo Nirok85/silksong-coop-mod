@@ -218,7 +218,10 @@ namespace SilksongCoop.Mod.Networking
 
             var result = SilksongCoopPlugin.Instance?.SessionLifecycle?.JoinSteam(callback.m_steamIDLobby.m_SteamID.ToString());
             if (result?.Stage == Services.SessionAttemptStage.Failed)
+            {
                 Logger?.LogWarning($"[Steam] Invite join failed: {result.Value.Error}");
+                SilksongCoopPlugin.Instance?.MenuUI?.SetStatusMessage(result.Value.Error ?? string.Empty);
+            }
         }
 
         private void OnLobbyChatUpdate(LobbyChatUpdate_t callback)

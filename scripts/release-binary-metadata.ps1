@@ -1,6 +1,6 @@
 Add-Type -AssemblyName System.Reflection.Metadata
 
-function Assert-ReleaseBinary([string]$DllPath, [string]$PdbPath, [string]$Version) {
+function Assert-ReleaseBinary([string]$DllPath, [string]$PdbPath, [string]$Version, [string]$ExpectedCommit) {
     $name = [IO.Path]::GetFileNameWithoutExtension($DllPath)
     $expected = "$Version.0"
     $dll = [IO.File]::OpenRead($DllPath)
@@ -12,8 +12,13 @@ function Assert-ReleaseBinary([string]$DllPath, [string]$PdbPath, [string]$Versi
             if ($metadata.GetString($assembly.Name) -cne $name -or $assembly.Version.ToString() -ne $expected) {
                 throw "$name assembly name or version mismatch (expected $expected)"
             }
-            $fileVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($DllPath).FileVersion
-            if ($fileVersion -ne $expected) { throw "$name FileVersion is '$fileVersion', expected '$expected'" }
+            $versions = [Diagnostics.FileVersionInfo]::GetVersionInfo($DllPath)
+            if ($versions.FileVersion -ne $expected) {
+                throw "$name FileVersion is '$($versions.FileVersion)', expected '$expected'"
+            }
+            if ($ExpectedCommit -and $versions.ProductVersion -cne "$Version+$ExpectedCommit") {
+                throw "$name ProductVersion '$($versions.ProductVersion)' does not identify commit '$ExpectedCommit'"
+            }
 
             if ($name -ceq 'SilksongCoop.Mod') {
                 $pluginVersion = $null

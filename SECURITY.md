@@ -11,24 +11,21 @@
 
 Silksong Co-op is a **trust-based peer-to-peer** cooperative mod without dedicated central servers. Connections are established either directly between peers via UDP or through Steam P2P matchmaking lobbies.
 
-### Peer Mutation & Save File Impact
-- **Shared state replication:** In the Silksong runtime, cooperative synchronization involves replicating currencies (rosaries, shell shards), inventory unlocks, tool slots, crest upgrades, and allowlisted quest flags across participants.
-- **Save persistence:** Because Silksong's native save management periodically writes the active `PlayerData` state to disk (at benches, scene transitions, and milestone pickups), **actions taken by connected peers directly mutate your local disk save file**.
-- **No anti-cheat:** The mod does not implement anti-cheat verification or sandboxed state isolation. An adversarial or modified client connected to your session can send arbitrary validly formatted packets mutating your currency, inventory, or quest flags.
+### What can affect a save
 
-### Save Protection & Best Practices
-1. **Play only with trusted peers:** Only host sessions for or connect to players you know and trust. Treat any authenticated peer as having write access to your game save.
-2. **Back up your save files:** We strongly urge all players to create backups of their Silksong save directory before multiplayer sessions:
-   - **Windows:** `%USERPROFILE%\AppData\LocalLow\Team Cherry\Hollow Knight Silksong\`
-   - **Linux:** `~/.config/unity3d/Team Cherry/Hollow Knight Silksong/`
-   - **macOS:** `~/Library/Application Support/Team Cherry/Hollow Knight Silksong/`
-3. **Opt out of quest flag synchronization:** If you want to engage in cooperative combat and exploration without risking your narrative and quest progress, set `SyncQuestFlags = false` in `BepInEx/config/com.silksong.coop.cfg`:
-   ```ini
-   [Gameplay]
-   ## Replicate quest-related PlayerData bool/int flags changed during NPC dialogue (best-effort)
-   SyncQuestFlags = false
-   ```
-   When disabled, peer dialogue choices and quest completions will not alter your local quest state.
+- In 4.0.4 and later, currency, inventory and supported quest flags are separate opt-in settings under **F10 → Settings → Save Sharing**. These options require matching choices on every client. Inventory also controls permanent health, silk and needle upgrades. Earlier releases use their original sharing behavior.
+- Silksong can persist world state, bench checkpoints and ordinary gameplay after a co-op session. Enabled sharing categories can also change the active save.
+- Room-code authentication and Steam identity help verify a connection. Play only with people you trust. A connected player can affect gameplay and any categories you chose to share.
+
+### Save protection
+
+Before hosting or joining on 4.0.4, check your backup and confirm it in the co-op menu. The confirmation records your check. Save copies remain under your control.
+
+- **Windows:** `%USERPROFILE%\AppData\LocalLow\Team Cherry\Hollow Knight Silksong\`
+- **Linux:** `~/.config/unity3d/Team Cherry/Hollow Knight Silksong/`
+- **macOS:** `~/Library/Application Support/Team Cherry/Hollow Knight Silksong/`
+
+Use a disposable copy for testing. If you need to restore a backup, close the game on all clients first.
 
 ## Transport Security
 
@@ -52,6 +49,6 @@ If you believe you have discovered a security vulnerability in Silksong Co-op:
 
 ## Known Limitations (By Design)
 
-- **Scoped host authority:** Only the host peer authors world state, enemy authority, and persistent room scene drops. However, vitals, currency, and inventory replication intentionally trust authenticated peers.
-- **Quest flags persistence:** Native `PlayerData` quest variables are updated in-place when received from peers unless `[Gameplay] SyncQuestFlags = false` is configured.
+- The host authors world state and enemy snapshots. Peers author their own vitals and their opted-in progression changes.
+- With quest sharing enabled, Silksong can persist the received allowlisted `PlayerData` flag changes.
 - **No centralized revocation:** Room codes serve as symmetric pre-shared keys. If a room code is leaked, host a new room with a newly generated code.

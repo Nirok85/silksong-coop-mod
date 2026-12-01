@@ -31,6 +31,7 @@ namespace SilksongCoop.Mod.Coordinators
         private readonly Func<NetworkDiagnostics?> _diagnosticsProvider;
         private readonly Func<bool> _isSaveReadyProvider;
         private readonly Action<DisconnectReason> _disconnectCallback;
+        private readonly Func<SaveSharing> _sharingProvider;
 
         private readonly HashSet<NetworkPeerId> _readySent = new();
         private readonly Dictionary<NetworkPeerId, Guid> _readyForCatchUp = new();
@@ -49,6 +50,7 @@ namespace SilksongCoop.Mod.Coordinators
         private readonly Dictionary<NetworkPeerId, (float Deadline, float NextAttempt, CatchUpChannels Sent)> _catchUpMarkers = new();
 
         private string? _walletRoom;
+        private SaveSharing _walletSharing;
         private PlayerData? _walletSave;
         private Guid _walletSaveInstance;
         private bool _awaitingWalletSeed;
@@ -102,6 +104,11 @@ namespace SilksongCoop.Mod.Coordinators
         internal bool IsPeerReady(NetworkPeerId peer) =>
             GetLocalStage(peer) == LocalSyncStage.InitialStateQueued &&
             _receivedCatchUpMarkers.TryGetValue(peer, out var received) && received == CatchUpChannels.All;
+        internal bool IsSharing(SaveSharing category) => (_sharingProvider() & category) != 0;
+
+        internal bool CanShareWith(NetworkPeerId peer, SaveSharing category) =>
+            IsSharing(category) && _readyForCatchUp.ContainsKey(peer);
+
         internal bool HasQueuedLifecycle(NetworkPeerId peer) =>
             _initialStateSent.Contains(peer) && !_pendingLifecycle.Contains(peer);
 
@@ -135,7 +142,8 @@ namespace SilksongCoop.Mod.Coordinators
             Func<INetworkTransport?> transportProvider,
             Func<NetworkDiagnostics?> diagnosticsProvider,
             Func<bool> isSaveReadyProvider,
-            Action<DisconnectReason> disconnectCallback)
+            Action<DisconnectReason> disconnectCallback,
+            Func<SaveSharing> sharingProvider)
         {
             _sessionService = sessionService ?? throw new ArgumentNullException(nameof(sessionService));
             _vitalsSync = vitalsSync ?? throw new ArgumentNullException(nameof(vitalsSync));
@@ -150,6 +158,7 @@ namespace SilksongCoop.Mod.Coordinators
             _diagnosticsProvider = diagnosticsProvider ?? throw new ArgumentNullException(nameof(diagnosticsProvider));
             _isSaveReadyProvider = isSaveReadyProvider ?? throw new ArgumentNullException(nameof(isSaveReadyProvider));
             _disconnectCallback = disconnectCallback ?? throw new ArgumentNullException(nameof(disconnectCallback));
+            _sharingProvider = sharingProvider ?? throw new ArgumentNullException(nameof(sharingProvider));
         }
 
         public void Initialize() { }
@@ -244,11 +253,14 @@ namespace SilksongCoop.Mod.Coordinators
                     string? room = transport is SteamP2PTransport steam
                         ? steam.CurrentLobbyId.m_SteamID.ToString()
                         : session.CurrentRoomCode;
-                    bool resume = ReferenceEquals(_walletSave, pd) && !string.IsNullOrEmpty(room) && _walletRoom == room;
+                    var sharing = _sharingProvider();
+                    bool resume = ReferenceEquals(_walletSave, pd) && !string.IsNullOrEmpty(room) &&
+                                  _walletRoom == room && _walletSharing == sharing;
                     if (!resume)
                     {
                         _walletSave = pd;
                         _walletRoom = room;
+                        _walletSharing = sharing;
                         _walletSaveInstance = Guid.NewGuid();
                         _walletPeerInstances.Clear();
                         _walletPeerBootstrapCompleted.Clear();
@@ -256,7 +268,7 @@ namespace SilksongCoop.Mod.Coordinators
                     }
                     _vitalsSync.InitializeState(pd.health, pd.maxHealthBase, pd.silk,
                         Math.Max(1, pd.silkMax), pd.nailUpgrades, pd.geo, pd.ShellShards, preserveWallet: resume);
-                    if (!session.IsHost && !resume) _vitalsSync.BeginWalletSeed();
+                    if (!session.IsHost && !resume && IsSharing(SaveSharing.Currency)) _vitalsSync.BeginWalletSeed();
                     _inventoryCoordinator.ObserveFragmentSave(pd);
                     _initializedVitalsForConnection = true;
                 }
@@ -274,11 +286,8 @@ namespace SilksongCoop.Mod.Coordinators
             {
                 if (!_readySent.Contains(peer))
                 {
-                    if (!PacketSender.SendTo(transport, peer, new PeerReadyPacket
-                    {
-                        Header = new PacketHeader(PacketType.PeerReady, NetworkChannels.Currency, 0, NetworkClock.NowMs),
-                        SaveInstance = _walletSaveInstance
-                    }, DeliveryMethod.ReliableOrdered, NetworkChannels.Currency, PacketHeader.HeaderSize + 16, _diagnosticsProvider()))
+                    if (!SendPeerReady(transport, peer, NetworkChannels.Currency) ||
+                        (IsSharing(SaveSharing.QuestFlags) && !SendPeerReady(transport, peer, NetworkChannels.World)))
                         continue;
 
                     _readySent.Add(peer);
@@ -290,7 +299,8 @@ namespace SilksongCoop.Mod.Coordinators
                     bool samePeerSave = existingPeer && previousSave == saveInstance;
                     bool resumedPeer = samePeerSave &&
                         _walletPeerBootstrapCompleted.TryGetValue(peer, out var bootstrapCompleted) && bootstrapCompleted;
-                    if (samePeerSave && _vitalsSyncManagerProvider()?.CanResumeCurrencyPeer(peer) == false)
+                    bool shareCurrency = IsSharing(SaveSharing.Currency);
+                    if (shareCurrency && samePeerSave && _vitalsSyncManagerProvider()?.CanResumeCurrencyPeer(peer) == false)
                     {
                         SilksongCoopPlugin.LogWarn($"[HandshakeCoordinator] Cannot resume wallet sync for peer {peer.Value}: currency journal exhausted.");
                         if (transport is SteamP2PTransport steam)
@@ -313,7 +323,7 @@ namespace SilksongCoop.Mod.Coordinators
                             if (existingPeer || session.IsHost)
                                 _vitalsSyncManagerProvider()?.ForgetCurrencyPeer(peer);
                         }
-                        if (session.IsHost)
+                        if (shareCurrency && session.IsHost)
                         {
                             var seed = _vitalsSync.CaptureWalletSeed(transport.LocalPeerId, session.RemotePeerIds);
                             if (_vitalsSyncManagerProvider()?.SendWalletSeed(peer, seed) != true)
@@ -322,22 +332,22 @@ namespace SilksongCoop.Mod.Coordinators
                             else
                                 _walletPeerBootstrapCompleted[peer] = true;
                         }
-                        else if (session.RemotePeerId == peer)
+                        else if (shareCurrency && session.RemotePeerId == peer)
                         {
                             _vitalsSync.EnsureWalletSeedCollection();
                             _awaitingWalletSeed = true;
                             _awaitingWalletSeedSince = Time.unscaledTime;
                         }
                     }
-                    if (session.IsHost || resumedPeer || session.RemotePeerId != peer)
+                    if (shareCurrency && (session.IsHost || resumedPeer || session.RemotePeerId != peer))
                         _vitalsSyncManagerProvider()?.EnableCurrencyPeer(peer);
 
                     _pendingLifecycle.Add(peer);
-                    _pendingInitialInventory.Add(peer);
+                    if (IsSharing(SaveSharing.Inventory)) _pendingInitialInventory.Add(peer);
                     if (session.IsHost) _enemySync?.BeginCatchUpForNewPeer(peer);
                     _vitalsSync.BroadcastCurrentVitals();
-                    _vitalsSync.BroadcastClaimedPickups();
-                    _questStateSync?.ReplayAuthoredChanges(peer);
+                    if (shareCurrency) _vitalsSync.BroadcastClaimedPickups();
+                    if (IsSharing(SaveSharing.QuestFlags)) _questStateSync?.ReplayAuthoredChanges(peer);
                     if (_lastBenchCheckpoint.HasValue && ReferenceEquals(_benchSave, PlayerData.instance) &&
                         session.IsHost)
                         _outgoingCheckpoints[peer] = _lastBenchCheckpoint.Value;
@@ -359,7 +369,13 @@ namespace SilksongCoop.Mod.Coordinators
 
         private void PublishPeerReadiness(NetworkPeerId peer)
         {
-            if (IsPeerReady(peer)) _sessionService.SessionState?.SetRemotePeerState(peer, PeerState.Ready);
+            var session = _sessionService.SessionState;
+            if (session?.Peers.TryGet(peer, out var current) != true ||
+                current.State == PeerState.Ready || !IsPeerReady(peer)) return;
+
+            session.SetRemotePeerState(peer, PeerState.Ready);
+            // Vitals travel on a separate channel and can arrive before the first PeerReady.
+            if (IsSharing(SaveSharing.Inventory)) _vitalsSync.BroadcastCurrentVitals();
         }
 
         private bool PumpCatchUpMarker(INetworkTransport transport, NetworkPeerId peer)
@@ -435,11 +451,30 @@ namespace SilksongCoop.Mod.Coordinators
                 SaveInstance = saveInstance
             }, DeliveryMethod.ReliableOrdered, channel, PacketHeader.HeaderSize + 16, _diagnosticsProvider());
 
-        public void HandlePeerReady(NetworkPeerId peer, Guid saveInstance)
+        private bool SendPeerReady(INetworkTransport transport, NetworkPeerId peer, byte channel) =>
+            PacketSender.SendTo(transport, peer, new PeerReadyPacket
+            {
+                Header = new PacketHeader(PacketType.PeerReady, channel, 0, NetworkClock.NowMs),
+                SaveInstance = _walletSaveInstance,
+                Sharing = _sharingProvider()
+            }, DeliveryMethod.ReliableOrdered, channel, PeerReadyPacket.WireSize, _diagnosticsProvider());
+
+        public void HandlePeerReady(NetworkPeerId peer, Guid saveInstance, SaveSharing sharing)
         {
             var session = _sessionService.SessionState;
             if (saveInstance == Guid.Empty || session?.IsConnected != true || !session.Peers.TryGet(peer, out _))
                 return;
+
+            if (sharing != _sharingProvider())
+            {
+                _readyForCatchUp.Remove(peer);
+                SilksongCoopPlugin.LogWarn("[HandshakeCoordinator] The peer selected different save sharing settings.");
+                if (_transportProvider() is SteamP2PTransport steam)
+                    steam.FailReliablePeer(peer, DisconnectReason.SaveSharingMismatch);
+                else
+                    _disconnectCallback(DisconnectReason.SaveSharingMismatch);
+                return;
+            }
 
             if (_readyForCatchUp.TryAdd(peer, saveInstance))
             {
@@ -475,7 +510,8 @@ namespace SilksongCoop.Mod.Coordinators
         public void HandleWalletSeed(NetworkPeerId peer, WalletSeedPacket seed)
         {
             var session = _sessionService.SessionState;
-            if (session?.IsConnected == true && !session.IsHost && session.RemotePeerId == peer &&
+            if (CanShareWith(peer, SaveSharing.Currency) &&
+                session?.IsConnected == true && !session.IsHost && session.RemotePeerId == peer &&
                 _transportProvider() != null && !_appliedWalletSeeds.Contains(peer))
             {
                 // A resumed local connection may not have armed seed collection; arm it
@@ -498,7 +534,7 @@ namespace SilksongCoop.Mod.Coordinators
         public void ApplyWalletSeed(NetworkPeerId peer, WalletSeedPacket seed)
         {
             var transport = _transportProvider();
-            if (transport == null) return;
+            if (transport == null || !CanShareWith(peer, SaveSharing.Currency)) return;
             _vitalsSync.ApplyWalletSeed(seed, transport.LocalPeerId,
                 _vitalsSyncManagerProvider()?.GetPendingCurrencyPackets(peer) ?? Array.Empty<CurrencySyncPacket>());
         }

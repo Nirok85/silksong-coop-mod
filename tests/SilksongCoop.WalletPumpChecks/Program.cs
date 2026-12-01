@@ -26,6 +26,8 @@ internal static partial class Program
         {
             ("Ordinary join queues a marker with the peer's save token", OrdinaryJoin),
             ("Readiness waits for initialized PlayerData", ReadinessWaitsForPlayerData),
+            ("Co-op starts with optional save writes disabled", SaveSharingDisabled),
+            ("A sharing mismatch isolates the affected Steam peer", SaveSharingMismatchIsPeerScoped),
             ("Refused seed delays marker; retry retains wallet and is throttled", SeedRetry),
             ("Marker-only retry does not restart seed or inventory", MarkerRetry),
             ("Inventory refusal retries for only the affected peer", InventoryRefusalIsPeerScoped),
@@ -116,6 +118,80 @@ internal static partial class Program
         {
             PlayerData.instance = save;
         }
+    }
+
+    private static void SaveSharingDisabled()
+    {
+        using var fixture = new Fixture(host: false, sharing: SaveSharing.None);
+        var quests = new QuestStateSyncManager(new SilksongCoopPlugin
+        {
+            SessionState = fixture.Session.SessionState,
+            ActiveTransport = fixture.Transport,
+            SessionSaveSharing = SaveSharing.None
+        }, _ => false);
+        fixture.Ready(A);
+        var token = fixture.Coordinator.WalletSaveInstance;
+        fixture.Coordinator.HandleCatchUpComplete(A, token, NetworkChannels.Currency);
+        fixture.Coordinator.HandleCatchUpComplete(A, token, NetworkChannels.Death);
+        fixture.Coordinator.HandleCatchUpComplete(A, token, NetworkChannels.World);
+        Require(fixture.Coordinator.IsPeerReady(A) && !fixture.Coordinator.AwaitingWalletSeed &&
+            fixture.Sender.Calls.Count == 0 && fixture.InventoryAttempts().Length == 0,
+            "With sharing disabled, the peer must become ready without a wallet or inventory exchange.");
+
+        using var router = new IncomingPacketRouter(fixture.Session, fixture.Coordinator,
+            new ReviveLifecycleCoordinator(), fixture.Inventory, fixture.Vitals, fixture.Death,
+            quests, null, () => null, () => null, () => null, () => fixture.Sender,
+            () => true, () => true, () => fixture.Transport, fixture.Session.Disconnect, () => null);
+        router.ProcessPacket(A, CurrencyDelta(1, 25));
+        Receive(Seed(900).CreateChunks().Single());
+        Receive(new VitalsSyncPacket
+        {
+            Header = new PacketHeader(PacketType.VitalsSync, NetworkChannels.Vitals, 1, 0),
+            CurrentHealth = 4, CurrentSilk = 9, MaxHealth = 9, MaxSilkSpools = 18, NeedleUpgradeLevel = 2
+        });
+        Receive(new ItemUnlockPacket
+        {
+            Header = new PacketHeader(PacketType.ItemUnlockSync, NetworkChannels.Currency, 1, 0),
+            ItemId = "hasDoubleJump", Category = ItemCategory.Ability, TransactionId = Guid.NewGuid()
+        });
+        Receive(new QuestStatePacket
+        {
+            Header = new PacketHeader(PacketType.QuestState, NetworkChannels.World, 1, 0),
+            Count = 1,
+            Entries = new[] { new QuestFlagEntry
+            {
+                Kind = QuestFlagKind.Bool, Key = nameof(PlayerData.QuestSampleComplete), BoolValue = true
+            } }
+        });
+
+        Require(fixture.Vitals.SharedRosaries == 40 && !fixture.InventorySync.IsItemUnlocked("hasDoubleJump") &&
+            !PlayerData.instance!.QuestSampleComplete && fixture.Vitals.SharedNeedleUpgradeLevel == 0,
+            "Disabled categories must leave local progression alone.");
+        Require(fixture.Vitals.TryGetRemoteVitals(A, out var remote) && remote.Health == 4 &&
+            remote.NeedleUpgradeLevel == 2, "Remote vitals must still reach the HUD and gameplay.");
+
+        void Receive<T>(T packet) where T : struct, IPacket
+        {
+            var writer = new PacketWriter(new byte[8192]);
+            packet.Serialize(ref writer);
+            router.ProcessPacket(A, writer.WrittenSpan);
+        }
+    }
+
+    private static void SaveSharingMismatchIsPeerScoped()
+    {
+        var steam = new SteamP2PTransport { IsHost = true };
+        using var fixture = new Fixture(transport: steam, sharing: SaveSharing.Inventory);
+        fixture.Session.SessionState.AddRemotePeer(B);
+        fixture.Coordinator.HandlePeerReady(A, Guid.NewGuid(), SaveSharing.All);
+        fixture.Ready(B);
+
+        Require(steam.FailedPeers.SequenceEqual(new[] { A }) && fixture.Disconnects.Count == 0,
+            "Different options must disconnect only the mismatched Steam peer.");
+        Require(!fixture.Coordinator.CanShareWith(A, SaveSharing.Inventory) &&
+            fixture.InventoryAttempts().All(attempt => attempt.Target == B) &&
+            fixture.InventoryAttempts().Length > 0 && fixture.Sender.Calls.Count == 0,
+            "Only the matching peer gets inventory and neither peer gets a wallet seed.");
     }
 
     private static void SeedRetry()
@@ -311,7 +387,7 @@ internal static partial class Program
         sender.Coordinator.BroadcastBenchCheckpoint(Checkpoint("New_Bench"));
         sender.Death.OnLocalPlayerDied(3, 4);
         Guid receiverSave = Guid.NewGuid();
-        sender.Coordinator.HandlePeerReady(A, receiverSave);
+        sender.Coordinator.HandlePeerReady(A, receiverSave, sender.Sharing);
         var deathChannel = sender.Transport.Attempts.Where(a => a.Accepted && a.Channel == NetworkChannels.Death).ToArray();
         Require(deathChannel.All(a => a.Delivery == DeliveryMethod.ReliableOrdered &&
             PacketHeader.ReadFrom(a.Data).ChannelId == a.Channel), "Death packets must use reliable ordered delivery.");
@@ -380,6 +456,8 @@ internal static partial class Program
         sender.Quests!.Poll();
         PlayerData.instance!.QuestSampleComplete = true;
         sender.Step(2f);
+        var worldReady = sender.Transport.Attempts.Single(a => a.Target == A && a.Type == PacketType.PeerReady &&
+            a.Channel == NetworkChannels.World && a.Accepted);
         sender.Quests.Poll();
         sender.Transport.Attempts.Clear();
         sender.Transport.Accept = (_, type) => type != PacketType.QuestState;
@@ -415,7 +493,7 @@ internal static partial class Program
             "The World marker must be queued after the quest packet on the ordered channel.");
 
         using var receiver = new Fixture(syncQuests: true);
-        receiver.Ready(A);
+        receiver.Step(2.9f);
         Guid save = receiver.Coordinator.WalletSaveInstance;
         receiver.Coordinator.HandleCatchUpComplete(A, save, NetworkChannels.Currency);
         receiver.Coordinator.HandleCatchUpComplete(A, save, NetworkChannels.Death);
@@ -424,6 +502,9 @@ internal static partial class Program
             new ReviveLifecycleCoordinator(), receiver.Inventory, receiver.Vitals, receiver.Death,
             receiver.Quests, null, () => null, () => null, () => null, () => receiver.Sender,
             () => true, () => true, () => receiver.Transport, receiver.Session.Disconnect, () => null);
+        Require(worldReady.Time < quest.Time && worldReady.Delivery == DeliveryMethod.ReliableOrdered,
+            "Quest catch-up must queue consent first on the ordered World channel.");
+        router.ProcessPacket(A, worldReady.Data);
         router.ProcessPacket(A, quest.Data);
         Require(PlayerData.instance!.QuestSampleComplete && !receiver.Coordinator.IsPeerReady(A),
             "The quest packet must apply before the World marker makes the peer ready.");
@@ -518,7 +599,7 @@ internal static partial class Program
         using var fixture = new Fixture();
         fixture.Transport.ConnectedPeers = new[] { A };
         var plugin = new SilksongCoopPlugin { SessionState = fixture.Session.SessionState, ActiveTransport = fixture.Transport };
-        var quests = new QuestStateSyncManager(plugin);
+        var quests = new QuestStateSyncManager(plugin, _ => true);
         quests.Poll();
 
         fixture.Transport.Accept = (_, type) => type != PacketType.QuestState;
@@ -560,7 +641,7 @@ internal static partial class Program
         router.HandleDataReceived(fixture.Transport, fixture.Transport, A, first, 0, first.Length);
         Require(router.DeferredGamePacketsCount == 1, "Save loading must defer the first wallet packet.");
         ready = true;
-        fixture.Step(0f);
+        fixture.Ready(A);
         router.HandleDataReceived(fixture.Transport, fixture.Transport, A, second, 0, second.Length);
         router.HandleDataReceived(fixture.Transport, fixture.Transport, A, first, 0, first.Length);
         for (uint sequence = 3; sequence <= 40; sequence++)
@@ -621,7 +702,7 @@ internal static partial class Program
             var steam = new SteamP2PTransport { IsHost = true };
             using var fixture = new Fixture(transport: steam);
             fixture.Session.SessionState.AddRemotePeer(B);
-            fixture.Step(0f);
+            fixture.Ready(A);
             using var router = new IncomingPacketRouter(fixture.Session, fixture.Coordinator,
                 new ReviveLifecycleCoordinator(), fixture.Inventory, fixture.Vitals, fixture.Death,
                 null, null, () => null, () => null, () => null, () => fixture.Sender,
@@ -648,6 +729,7 @@ internal static partial class Program
             fixture.Coordinator.ResetPeerState(A);
             fixture.Session.SessionState.AddRemotePeer(A);
             steam.Accept = (_, _) => true;
+            fixture.Ready(A);
             router.ProcessPacket(A, frame);
             Require(fixture.Vitals.SharedRosaries == 50, "Replaying the same wallet change must not apply it twice.");
             var receipt = steam.Attempts.Single(attempt => attempt.Type == PacketType.CurrencyReceipt && attempt.Accepted);
@@ -724,7 +806,7 @@ internal static partial class Program
             fixture.Session,
             new DeathTestTransport(fixture.Transport),
             new InventoryTestGameplay(),
-            inventory);
+            inventory, _ => true);
 
         // Peer A accepts immediately; Peer B refuses once then accepts.
         bool acceptB = false;
@@ -754,7 +836,7 @@ internal static partial class Program
             fixture.Session,
             disconnectedTransport,
             new InventoryTestGameplay(),
-            inventory);
+            inventory, _ => true);
         inventory.OnLocalItemDiscovered("hasDoubleJump", ItemCategory.Ability);
         Require(!inventory.IsItemUnlocked("hasDoubleJump"),
             "An unqueued unlock when transport is unavailable must roll back.");
@@ -764,7 +846,7 @@ internal static partial class Program
             fixture.Session,
             new DeathTestTransport(fixture.Transport),
             new InventoryTestGameplay(),
-            inventory);
+            inventory, _ => true);
         fixture.Transport.Accept = (_, type) => type != PacketType.ItemUnlockSync;
         inventory.OnLocalItemDiscovered("hasNeedolin", ItemCategory.Ability);
         resetManager.OnSessionEnded();
@@ -785,7 +867,7 @@ internal static partial class Program
             overflowFixture.Session,
             new DeathTestTransport(steam),
             new InventoryTestGameplay(),
-            overflowInventory);
+            overflowInventory, _ => true);
         steam.Accept = (peer, type) => type != PacketType.ItemUnlockSync || peer != B;
         for (int i = 0; i < 4096; i++)
             overflowInventory.OnLocalItemDiscovered($"fill:{i}", ItemCategory.Tool);
@@ -829,7 +911,7 @@ internal static partial class Program
         PlayerData.instance.QuestSampleStage = hostStage;
         fixture.Transport.ConnectedPeers = new[] { A };
         var plugin = new SilksongCoopPlugin { SessionState = fixture.Session.SessionState, ActiveTransport = fixture.Transport };
-        var quests = new QuestStateSyncManager(plugin);
+        var quests = new QuestStateSyncManager(plugin, _ => true);
 
         // Guest A completes both a bool quest flag and an int quest stage and sends them to Host.
         quests.ApplyRemote(new QuestStatePacket
@@ -988,10 +1070,13 @@ internal static partial class Program
         public PeerHandshakeCoordinator Coordinator { get; }
         public QuestStateSyncManager? Quests { get; }
         public List<DisconnectReason> Disconnects { get; } = new();
+        public SaveSharing Sharing { get; }
 
         public Fixture(bool host = true, TestTransport? transport = null, bool syncQuests = false,
-            SilksongCoop.Mod.State.EnemySyncController? enemy = null)
+            SilksongCoop.Mod.State.EnemySyncController? enemy = null, SaveSharing? sharing = null)
         {
+            Sharing = sharing ?? (SaveSharing.Currency | SaveSharing.Inventory |
+                (syncQuests ? SaveSharing.QuestFlags : SaveSharing.None));
             Time.unscaledTime = 0;
             PlayerData.instance = new();
             PlayerData.instance.SetBool("hasWalljump", true);
@@ -1007,8 +1092,9 @@ internal static partial class Program
                 Quests = new QuestStateSyncManager(new SilksongCoopPlugin
                 {
                     SessionState = Session.SessionState,
-                    ActiveTransport = Transport
-                });
+                    ActiveTransport = Transport,
+                    SessionSaveSharing = Sharing
+                }, _ => true);
             Inventory = new InventoryApplicationCoordinator(Session, InventorySync, Vitals, () => Transport, () => null);
             Coordinator = new PeerHandshakeCoordinator(Session, Vitals, Death,
                 InventorySync, Quests, enemy, new ReviveLifecycleCoordinator(), Inventory,
@@ -1016,13 +1102,13 @@ internal static partial class Program
                 {
                     Disconnects.Add(reason);
                     Session.Disconnect(reason);
-                });
+                }, () => Sharing);
         }
 
         public Guid Ready(NetworkPeerId peer)
         {
             Guid saveInstance = Guid.NewGuid();
-            Coordinator.HandlePeerReady(peer, saveInstance);
+            Coordinator.HandlePeerReady(peer, saveInstance, Sharing);
             return saveInstance;
         }
 

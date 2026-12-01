@@ -261,7 +261,7 @@ namespace SilksongCoop.Mod
         public CoopSessionState? SessionState { get; init; }
         public INetworkTransport? ActiveTransport { get; init; }
         public bool ActionCuesAvailable => true;
-        public QuestFlagSetting? SyncQuestFlagsConfig => null;
+        public SaveSharing SessionSaveSharing { get; init; } = SaveSharing.QuestFlags;
         public ConfigShim? Config => null;
         public void StartCoroutine(IEnumerator routine) => throw new NotSupportedException();
         public void DisconnectFromSession(DisconnectReason reason) => throw new NotSupportedException();
@@ -308,7 +308,7 @@ namespace SilksongCoop.Mod.Networking
         public readonly record struct LobbyId(ulong m_SteamID);
         public LobbyId CurrentLobbyId { get; } = new(1);
         public List<NetworkPeerId> FailedPeers { get; } = new();
-        public void FailReliablePeer(NetworkPeerId peer) => FailedPeers.Add(peer);
+        public void FailReliablePeer(NetworkPeerId peer, DisconnectReason reason = DisconnectReason.ConnectionFailed) => FailedPeers.Add(peer);
     }
 }
 

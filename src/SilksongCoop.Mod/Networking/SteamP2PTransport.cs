@@ -202,7 +202,7 @@ namespace SilksongCoop.Mod.Networking
         /// </summary>
         private readonly Dictionary<CSteamID, Queue<PendingSend>> _pendingReliable = new();
         private const int MaxPendingReliable = 4096;
-        private readonly HashSet<CSteamID> _failedReliablePeers = new();
+        private readonly Dictionary<CSteamID, DisconnectReason> _failedReliablePeers = new();
 
         private readonly struct PendingSend
         {

@@ -377,7 +377,11 @@ namespace SilksongCoop.Core.State
         /// </summary>
         /// <param name="sender">The peer that sent the packet.</param>
         /// <param name="packet">The vitals sync packet to process.</param>
-        public void HandleVitalsPacket(NetworkPeerId sender, VitalsSyncPacket packet)
+        public void HandleVitalsPacket(NetworkPeerId sender, VitalsSyncPacket packet) =>
+            HandleVitalsPacket(sender, packet, shareUpgrades: true);
+
+        /// <summary>Observes remote vitals for display and optionally applies permanent upgrades.</summary>
+        public void HandleVitalsPacket(NetworkPeerId sender, VitalsSyncPacket packet, bool shareUpgrades)
         {
             try
             {
@@ -418,6 +422,8 @@ namespace SilksongCoop.Core.State
                 {
                     OnRemoteVitalsObserved?.Invoke(packet.CurrentHealth, packet.CurrentSilk);
                 }
+
+                if (!shareUpgrades) return;
 
                 // Synchronize progression upgrades if remote has acquired a higher tier
                 bool hpChanged, silkChanged, needleChanged;

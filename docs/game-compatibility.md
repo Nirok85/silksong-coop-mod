@@ -2,19 +2,18 @@
 
 ## Implemented today
 
-Published `v4.0.1` uses [protocol v12](protocol-v12.md). The development build
-`4.0.3` uses [v14](protocol-v14.md). See [candidate verification](testing.md#candidate-verification)
-for the live UDP run on Silksong 1.0.30000 and the remaining Steam and Unity checks.
+Published `v4.0.1` uses [protocol v12](protocol-v12.md). The 4.0.3 beta uses [v14](protocol-v14.md). The development build
+`4.0.4` uses [v15](protocol-v15.md). See [verification by build and layer](../README.md#verification-by-layer)
+for the tested versions, operating systems and live scenarios.
 
 - The mod targets the installed game via `ManagedDir` at build time: the Mod
   project references the game assemblies (`Assembly-CSharp`, `UnityEngine`,
   `TeamCherry.TK2D`, Steamworks and others), so it cannot be compiled without them.
-- Steam and UDP require matching game versions and protocol revisions.
+- Steam and UDP compare the Unity game version (`Application.version`) and wire protocol revision.
   Steam also checks the full mod version on lobby entry.
 - Startup writes a compatibility banner to `BepInEx/LogOutput.log`:
   `[Coop] Compatibility: game <version>, Unity <version>, mod <version>, protocol v<revision>,
-  runtime <version>`. Attach that line to any bug report; it identifies the exact
-  game build the mod ran against.
+  runtime <version>`. Attach that line to any bug report; it identifies the game version reported by Unity. Record the Steam Build ID separately when identifying an exact installation.
 - Missing Steamworks → the Steam transport reports itself unavailable and logs why;
   UDP remains usable.
 

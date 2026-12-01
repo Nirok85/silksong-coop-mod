@@ -5,7 +5,9 @@ receiver resolves conflicts, and which failures are accepted by design. When cod
 and this document disagree, the code is wrong unless the document is updated in
 the same change.
 
-## Development protocol v14
+## Development protocol v15
+
+Currency, inventory, permanent upgrades and allowlisted quest flags have separate save-sharing permissions. Match the options on all clients. By default, player vitals remain observable and these categories never apply to the local save. [Protocol v15](protocol-v15.md).
 
 | State | Writer(s) | Receiver rule | Conflict resolution |
 |---|---|---|---|
@@ -149,7 +151,7 @@ These rules currently cover:
 
 ## Revision rules
 
-See [protocol v14](protocol-v14.md) for this branch and [protocol v12](protocol-v12.md) for releases v4.0.1 and v4.0.0. Older v3.3.9 beta releases used v11. Revision comparisons use modular arithmetic within the host stream.
+See [protocol v15](protocol-v15.md) for this branch and [protocol v12](protocol-v12.md) for releases v4.0.1 and v4.0.0. Older v3.3.9 beta releases used v11. Revision comparisons use modular arithmetic within the host stream.
 The wire origin must equal the authenticated host transport peer ID.
 Receivers discard replays of their own updates. Persistent-state replay uses
 header sequence `0` and preserves values last changed locally in the save.
@@ -170,7 +172,7 @@ header sequence `0` and preserves values last changed locally in the save.
 - Quest sync trusts every connected peer to write allowlisted `PlayerData` flags,
   and those flags are persisted by the game. This is a deliberate co-op trust
   boundary (Steam lobbies are friends-only; UDP room codes should only be shared
-  with people you trust). Set `[Gameplay] SyncQuestFlags = false` to disable it and
+  with people you trust). Enable `[SaveSharing] SyncQuestFlags` on all peers to use it and
   back up saves before testing long sessions.
 - Reliable packets rejected by the UDP backlog are counted and trigger
   replay of registered world state and authored quest changes when space is available. A packet

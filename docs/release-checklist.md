@@ -32,17 +32,30 @@
 ## CI
 
 - [ ] Core job green.
-- [ ] Mod job green, or a maintainer recorded a manual Mod build of the exact
-      release commit (SHA, game version, OS and result). The job is opt-in via
-      repository variable `SILKSONG_MOD_RUNNER_ENABLED=true`; a skipped job means
-      Mod compilation was not checked. A green Core job alone is not a release gate.
+- [ ] Stable tag CI passed, including **Mod build status** and the protected game-backed Mod job. A skipped job, offline runner or missing `silksong-stable` artifact blocks stable publication.
+- [ ] Both packaged DLLs have a ProductVersion with the exact stable tag SHA.
+- [ ] The CI build evidence records the exact tag SHA, Steam build ID, runner platform, build and test outcomes, and checksum manifest hash.
 - [ ] No workflow scope issues (the workflow file needs a token with the `workflow` scope to push).
 
-## Smoke tests (manual)
+## Required stable release matrix
 
-Record game version, mod version, release commit SHA, OS, transport and pass/fail for every run. Use the [candidate verification matrix](stability-plan-verification-2026-11-23.md) as a template, including a status for blocked runs.
+Run each check on the three archives from the stable tag's CI artifact. Use disposable save copies. Record results in a copy of the [live evidence template](live-verification.example.json). Include both OS versions, the UTC time and observed outcome for each relevant client. Mark a case `blocked` when equipment or accounts are missing. Every case requires `pass` to publish stable.
 
-- [ ] Host + client connect (UDP and Steam).
+| Case | Expected observation |
+| --- | --- |
+| `steam_p2p` | Two distinct Steam accounts host and join through an invite. Both show Ready and see each other. |
+| `udp_lan_or_vpn` | Two clients join via room code on separate machines on LAN or VPN. Both show Ready. Record which network was used. |
+| `reconnect` | Same-room reconnect restores readiness. An enabled wallet transaction made during the outage appears once on each peer. |
+| `scene_change` | Players enter separate rooms and reunite. The correct clones reappear and deferred world state applies to its own scene. |
+| `death_revive` | Death starts spectator mode. A safe same-scene revive works, and a cross-scene revive falls back to the bench. |
+| `pickup_during_join` | Collect a pickup during save load/catch-up. With sharing enabled, the session converges without duplicate credit. |
+| `save_before_after` | Reopen both saves and compare balances, unlocks, quest flags and expected world changes against the baseline. Verify recovery from a disposable backup. |
+| `save_sharing_permissions` | Host and Join are blocked before backup confirmation. Default sessions preserve separate balances, inventory and supported quest flags. Verify each opt-in separately and a mismatched client is rejected. |
+| `windows_full_install` | A clean Windows x64 install loads the bundled BepInEx and both plugin DLLs from the full ZIP. Verify the startup version. |
+| `plugin_only_upgrade` | Upgrade an existing BepInEx installation, move old DLLs out of the plugins tree, preserve the active config and verify the startup version and rollback. |
+
+## Additional smoke checks
+
 - [ ] Version mismatch rejected.
 - [ ] Dual join rejected on host.
 - [ ] Death/revive visibility, including a partner who dies immediately after a bench respawn.
@@ -62,10 +75,8 @@ Record game version, mod version, release commit SHA, OS, transport and pass/fai
 
 - [ ] Tag the tested commit SHA as `vX.Y.Z` for a stable release or
       `vX.Y.Z-beta.N` for a beta.
-- [ ] Publish the GitHub release with notes. Mark a beta as a prerelease
-      (`--prerelease` with the GitHub CLI). Use the numeric version `X.Y.Z`
-      in plugin metadata and artifact names for either release type.
-- [ ] Attach all three ZIP archives and `SilksongCoop_v<version>_SHA256SUMS.txt`.
+- [ ] Use [the stable publisher](RELEASING.md#5-verify-the-live-scenarios-and-publish) with a successful tag CI run and the completed live evidence. Confirm it attaches all three archives, the SHA-256 manifest and both evidence files.
+- [ ] For a beta, mark the release as a prerelease and report its tested scenarios in the notes. Keep the stable release marked Latest.
 - [ ] Announce breaking changes (Steam compares the full mod version).
 
 ## Rollback

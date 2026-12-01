@@ -23,6 +23,7 @@ namespace SilksongCoop.Mod.Services
         private readonly ITransportService _transportService;
         private readonly IInventoryGameplayActions _gameplay;
         private readonly IInventorySyncService _inventorySync;
+        private readonly Func<NetworkPeerId, bool> _canShare;
         private readonly Dictionary<NetworkPeerId, PendingUnlocks> _pending = new();
 
         private sealed class PendingUnlocks
@@ -34,12 +35,14 @@ namespace SilksongCoop.Mod.Services
 
         public INetworkDiagnostics? Diagnostics { get; set; }
 
-        public InventorySyncManager(ISessionService sessionService, ITransportService transportService, IInventoryGameplayActions gameplay, IInventorySyncService inventorySync)
+        public InventorySyncManager(ISessionService sessionService, ITransportService transportService, IInventoryGameplayActions gameplay,
+            IInventorySyncService inventorySync, Func<NetworkPeerId, bool> canShare)
         {
             _sessionService = sessionService;
             _transportService = transportService;
             _gameplay = gameplay;
             _inventorySync = inventorySync;
+            _canShare = canShare;
 
             // Fires for unlocks received from the partner and must be applied locally.
             if (_inventorySync is InventorySyncService concrete)
@@ -115,6 +118,9 @@ namespace SilksongCoop.Mod.Services
 
         private bool SendOrEnqueue(INetworkTransport transport, NetworkPeerId peer, ItemUnlockPacket packet)
         {
+            // The inventory service retains discoveries for the initial snapshot.
+            if (!_canShare(peer)) return true;
+
             if (_pending.TryGetValue(peer, out var pending) && pending.Packets.Count > 0)
             {
                 // Local discovery is a one-time event. Keep it until this peer can accept it.

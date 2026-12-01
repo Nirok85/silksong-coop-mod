@@ -11,6 +11,7 @@ namespace SilksongCoop.Core.Networking
         VersionMismatch,
         ConnectionFailed,
         /// <summary>The remote peer closed the session (UDP disconnect frame or Steam lobby leave).</summary>
-        PeerDisconnected
+        PeerDisconnected,
+        SaveSharingMismatch
     }
 }

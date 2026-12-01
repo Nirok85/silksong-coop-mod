@@ -15,6 +15,7 @@ for the exact artifacts that were released.
 | `gh` authenticated | `gh auth status` |
 | .NET SDK 8 (also used for `netstandard2.1`) | `dotnet --version` |
 | PowerShell 7.2 or newer, including for the Bash wrapper | `pwsh --version` |
+| Python 3.11 or newer for stable publication | `python3 --version` |
 | Silksong installed (for the game's managed DLLs) | see `ManagedDir` below |
 
 `git` authenticates through `gh`:
@@ -88,17 +89,9 @@ pwsh ./scripts/preflight-release.ps1 -ManagedDir '<managed-dir>'
 Run full preflight from the clean release commit. It builds Release with
 warnings treated as errors, runs xUnit and the four console checks, validates
 game bindings against the installed assemblies and checks DLL versions.
-Hosted CI builds the headless solution filter, runs its tests and runs a
-network smoke. The Mod job is
-eligible on pushes and manual runs on `master` or a `v*` release tag when
-`SILKSONG_MOD_RUNNER_ENABLED` is set to the exact string `true`. Otherwise,
-GitHub skips it. If the job is eligible but no matching self-hosted runner is
-online, it can stay queued. A green Core job alone does not verify Mod compilation
-or Steam/Unity behaviour. Build the Mod against the game assemblies and run the
-manual smoke checklist before publishing.
+Hosted CI runs the headless tests and network smoke. The protected Mod job compiles against installed game DLLs and runs full preflight. The **Mod build status** job marks a stable tag as failed if the game-backed job is skipped or fails. A queued or cancelled run cannot authorize publication. Configure the [Silksong runner](ci-mod-job.md) before tagging a stable release.
 
-Read the **Mod build status** job for the result. To require a successful Mod
-build when dispatching CI on protected `master`, enable `require_mod`.
+Enable `require_mod` when dispatching CI on protected `master` to demand the Mod build on that run. Live tests use the exact stable archives from tag CI.
 
 If the protocol changed, say so explicitly in the release notes — mixed
 versions refuse to connect, so both players must update.
@@ -156,7 +149,8 @@ pwsh ./scripts/verify-artifacts.ps1 -Version X.Y.Z
 
 The packager validates its staged ZIPs before copying them to the output
 directory. The standalone verifier checks SHA-256, exact file layouts,
-AssemblyVersion, FileVersion and the compiled PluginVersion. It matches each
+AssemblyVersion, FileVersion and the compiled PluginVersion. Stable tag CI passes
+`-ExpectedCommit` to match both DLLs to the tag SHA. It matches each
 portable PDB to its DLL by debug identity and validates mapped source paths.
 A synthetic configuration must keep its hash after unpacking each archive.
 Use the matching PDB in a managed debugger to resolve source lines when the
@@ -174,31 +168,27 @@ git push origin master
 git push origin vX.Y.Z
 ```
 
-Wait for CI on `master` and on the release tag to go green (`gh run watch`).
-The `v*` tag triggers its own workflow run; check both runs before publishing.
+Wait for the required `Build and Test` workflow on the stable tag. Its protected Mod job publishes the verified archives and `build-evidence.json` as the `silksong-stable` workflow artifact.
 
-## 5. Publish the GitHub release
+## 5. Verify the live scenarios and publish
 
-The release body is the `CHANGELOG` section for this version:
+Download the CI artifact by its run ID. Use these archives for the [manual release matrix](release-checklist.md#required-stable-release-matrix). Record the same tag, commit, Steam build ID and checksum-manifest SHA-256 from `build-evidence.json`. Record the UTC timestamp, operating systems and observations for each check.
+
+```bash
+gh run download RUN_ID --name silksong-stable --dir dist/stable-candidate
+```
+
+[Use the evidence template](live-verification.example.json) to record results. An incomplete, blocked or failed check blocks stable publication. The stable release command requires Python 3.11+ and an authenticated GitHub CLI. It verifies the tag, CI results, archive hashes and live evidence before creating the release.
 
 ```bash
 pwsh ./scripts/release-notes.ps1 -Version X.Y.Z -OutputPath dist/X.Y.Z/release-notes.md
-
-gh release create vX.Y.Z \
-  dist/SilksongCoop_vX.Y.Z.zip \
-  dist/SilksongCoop_vX.Y.Z_plugin-only.zip \
-  dist/SilksongCoop_vX.Y.Z_Thunderstore.zip \
-  dist/SilksongCoop_vX.Y.Z_SHA256SUMS.txt \
-  --title "Silksong Co-op Mod vX.Y.Z — <headline>" \
-  --notes-file dist/X.Y.Z/release-notes.md
+python3 scripts/publish-stable.py vX.Y.Z --run RUN_ID --smoke dist/live-verification.json \
+  --notes dist/X.Y.Z/release-notes.md --publish
 ```
 
-For a beta, add `--prerelease` and use a prerelease tag such as
-`vX.Y.Z-beta.1`; the plugin and archive version remain numeric `X.Y.Z`.
-`gh release create` publishes immediately. Pass `--latest` when promoting a
-stable release to *Latest*.
-Add `--draft` first if the notes need review, then
-`gh release edit vX.Y.Z --draft=false`.
+Omit `--publish` to verify without creating the release. Publish the exact CI archives. The publisher attaches the build and live evidence to the release. GitHub owner access can create releases outside this command. Restrict release permissions and protect the `v*` tags to keep the repository's release process enforceable.
+
+Beta releases use a tag such as `vX.Y.Z-beta.1` and the GitHub prerelease flag. Pin the version, commit, hashes and actual verification coverage in the notes. Use the same numeric version `X.Y.Z` in plugin metadata and the ZIP names. Keep the stable release marked Latest.
 
 ## 6. Post-release checks
 

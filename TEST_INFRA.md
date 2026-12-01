@@ -1,4 +1,6 @@
-# TEST_INFRA.md — E2E Test Suite Architecture & Infrastructure Specification
+# Headless Test Suite Architecture & Infrastructure
+
+> This document describes the test harness and its models. See [verification by build and layer](README.md#verification-by-layer) for verified game and release scenarios.
 **Project**: Hollow Knight: Silksong Co-op Mod (`SilksongCoop`)  
 **Specification Version**: 2.0.0  
 **Target Runtime**: .NET 8.0 (`net8.0`), C# 12  

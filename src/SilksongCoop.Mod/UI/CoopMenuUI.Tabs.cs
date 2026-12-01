@@ -6,6 +6,7 @@ using SilksongCoop.Mod;
 using SilksongCoop.Mod.Diagnostics;
 using SilksongCoop.Mod.Networking;
 using SilksongCoop.Mod.Settings;
+using SilksongCoop.Mod.Services;
 using UnityEngine;
 
 namespace SilksongCoop.Mod.UI
@@ -77,6 +78,9 @@ namespace SilksongCoop.Mod.UI
             Vector2 scroll = GetActiveScroll();
             scroll = GUILayout.BeginScrollView(scroll, false, false);
             DrawOnboardingPanel();
+            if (SilksongCoopPlugin.Instance is { } plugin &&
+                (!plugin.SaveBackupConfirmed || _activeTab == Tab.Settings))
+                DrawSaveSharingPanel(plugin);
             switch (_activeTab)
             {
                 case Tab.Host: DrawHostTab(); break;
@@ -170,6 +174,36 @@ namespace SilksongCoop.Mod.UI
             }
             GUILayout.EndVertical();
             GUILayout.Space(8);
+        }
+
+        private void DrawSaveSharingPanel(SilksongCoopPlugin plugin)
+        {
+            GUILayout.BeginVertical(Skin.box);
+            GUILayout.Label(Loc.T("SAVE SHARING"), _styleTitle ?? Skin.label);
+            var warning = new GUIStyle(Skin.label) { wordWrap = true };
+            GUILayout.Label(Loc.T("Co-op can change world state and bench checkpoints in your save. Back up your save before playing."), warning);
+            GUILayout.Label(Loc.T("Steam and secret room codes authenticate connections. Play with people you trust."), warning);
+            GUILayout.Label(Loc.T("Every player must choose the same options. Change them between sessions."), warning);
+
+            bool wasEnabled = GUI.enabled;
+            var stage = plugin.SessionLifecycle?.CurrentAttempt.Stage;
+            GUI.enabled = wasEnabled && (_sessionState?.IsConnected != true &&
+                (stage is null or SessionAttemptStage.Idle or SessionAttemptStage.Failed or SessionAttemptStage.Cancelled));
+            DrawSaveToggle(plugin.SaveBackupConfirmedConfig, "I checked that I have a backup of my save");
+            DrawSaveToggle(plugin.SyncCurrencyConfig, "Share rosaries, shell shards and currency pickups");
+            DrawSaveToggle(plugin.SyncInventoryConfig, "Share unlocks, fragments and permanent upgrades");
+            DrawSaveToggle(plugin.SyncQuestFlagsConfig, "Share supported quest flags");
+            GUI.enabled = wasEnabled;
+
+            GUILayout.EndVertical();
+            GUILayout.Space(8);
+        }
+
+        private static void DrawSaveToggle(BepInEx.Configuration.ConfigEntry<bool>? entry, string label)
+        {
+            if (entry == null) return;
+            bool value = GUILayout.Toggle(entry.Value, Loc.T(label));
+            if (value != entry.Value) entry.Value = value;
         }
 
         private void DrawTabBar()

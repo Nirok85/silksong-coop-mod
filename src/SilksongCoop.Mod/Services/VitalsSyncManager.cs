@@ -240,7 +240,7 @@ namespace SilksongCoop.Mod.Services
             var session = _sessionService.SessionState;
             if (session == null) return;
 
-            if (packet.DeltaAmount != 0 && SilksongCoopPlugin.Instance?.CanTrackCurrency != true) return;
+            if (SilksongCoopPlugin.Instance?.CanTrackCurrency != true) return;
             foreach (var peer in session.RemotePeerIds)
                 if (!_currencyJournal.ContainsKey(peer))
                     _currencyJournal.Add(peer, new List<CurrencySyncPacket>());

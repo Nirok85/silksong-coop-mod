@@ -1,10 +1,10 @@
-# TEST_READY — SilksongCoop Comprehensive E2E Regression Suite
+# Historical headless regression campaign
 
-> Historical headless test campaign record. See [candidate verification](docs/testing.md#candidate-verification) for current results.
+> Historical automated test record. See [verification by build and layer](README.md#verification-by-layer) for current coverage.
 
 **Publication Date**: 2026-11-18  
 **Author**: E2E Test Suite Architect & Writer\
-**Status**: **READY — 100% VERIFIED PASSING**  
+**Status at publication**: Recorded headless checks passed\
 **Working Directory**: `<repo_root>`\
 **Solution**: `SilksongCoop.sln`\
 **Test Project**: `tests/SilksongCoop.Tests/SilksongCoop.Tests.csproj`

@@ -217,4 +217,4 @@ if ($failures.Count -gt 0) {
 
 Write-Host ''
 Write-Host "Preflight passed for $modVersion." -ForegroundColor Green
-Write-Host 'Next: commit, tag, push, then upload dist/ archives to the GitHub release.'
+Write-Host 'For publication, follow docs/RELEASING.md for the selected release channel.'

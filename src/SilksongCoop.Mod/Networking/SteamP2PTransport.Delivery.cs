@@ -89,7 +89,7 @@ namespace SilksongCoop.Mod.Networking
             // this per-peer helper; do not call SteamAPI.IsSteamRunning() once per peer.
             if (data == null || offset < 0 || length < 0 || offset > data.Length - length) return false;
 
-            if (_failedReliablePeers.Contains(targetId)) return false;
+            if (_failedReliablePeers.ContainsKey(targetId)) return false;
 
             bool reliable = method == DeliveryMethod.ReliableOrdered ||
                             method == DeliveryMethod.ReliableUnordered;
@@ -107,7 +107,7 @@ namespace SilksongCoop.Mod.Networking
             if (queue.Count >= MaxPendingReliable)
             {
                 Logger?.LogWarning("[Steam] Peer reliable queue exhausted; disconnecting the peer.");
-                _failedReliablePeers.Add(targetId);
+                _failedReliablePeers.TryAdd(targetId, DisconnectReason.ConnectionFailed);
                 return false;
             }
 
@@ -150,28 +150,28 @@ namespace SilksongCoop.Mod.Networking
         internal int GetReliableBacklog(NetworkPeerId peer) =>
             _pendingReliable.TryGetValue(new CSteamID(peer.Value), out var queue) ? queue.Count : 0;
 
-        internal void FailReliablePeer(NetworkPeerId peer) =>
-            _failedReliablePeers.Add(new CSteamID(peer.Value));
+        internal void FailReliablePeer(NetworkPeerId peer, DisconnectReason reason = DisconnectReason.ConnectionFailed) =>
+            _failedReliablePeers[new CSteamID(peer.Value)] = reason;
 
         private void DisconnectFailedReliablePeers()
         {
             if (_failedReliablePeers.Count == 0) return;
             _failedReliablePeersScratch.Clear();
-            _failedReliablePeersScratch.AddRange(_failedReliablePeers);
+            _failedReliablePeersScratch.AddRange(_failedReliablePeers.Keys);
             for (int i = 0; i < _failedReliablePeersScratch.Count; i++)
             {
                 var peer = _failedReliablePeersScratch[i];
-                if (!_failedReliablePeers.Remove(peer)) continue;
+                if (!_failedReliablePeers.Remove(peer, out var reason)) continue;
                 if (peer != _remoteSteamId && !_additionalPeers.ContainsKey(peer.m_SteamID)) continue;
 
                 if (peer == _remoteSteamId)
                 {
-                    ClosePrimaryPeerSession(IsHost ? DisconnectReason.Timeout : DisconnectReason.ConnectionFailed);
+                    ClosePrimaryPeerSession(IsHost && reason == DisconnectReason.ConnectionFailed ? DisconnectReason.Timeout : reason);
                 }
                 else
                 {
                     try { SteamNetworking.CloseP2PSessionWithUser(peer); } catch { /* best-effort */ }
-                    NotifyAdditionalPeerDisconnected(peer, DisconnectReason.ConnectionFailed);
+                    NotifyAdditionalPeerDisconnected(peer, reason);
                 }
             }
             _failedReliablePeersScratch.Clear();
@@ -211,7 +211,7 @@ namespace SilksongCoop.Mod.Networking
                         if (NowMs() - item.QueuedAtMs >= SteamHeartbeatTimeoutMs)
                         {
                             Logger?.LogWarning("[Steam] Peer reliable queue stalled; disconnecting the peer.");
-                            _failedReliablePeers.Add(item.Peer);
+                            _failedReliablePeers.TryAdd(item.Peer, DisconnectReason.ConnectionFailed);
                         }
                         break;
                     }

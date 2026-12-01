@@ -4,7 +4,9 @@ param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
     [string]$Version,
     [string]$Directory,
-    [switch]$SkipBundle
+    [switch]$SkipBundle,
+    [ValidatePattern('^[0-9a-f]{40}$')]
+    [string]$ExpectedCommit
 )
 
 $ErrorActionPreference = 'Stop'
@@ -112,7 +114,7 @@ try {
                 $referenceHashes[$file] = $hash
             }
             foreach ($assembly in @('SilksongCoop.Mod', 'SilksongCoop.Core')) {
-                Assert-ReleaseBinary (Join-Path $stage "$assembly.dll") (Join-Path $stage "$assembly.pdb") $Version
+                Assert-ReleaseBinary (Join-Path $stage "$assembly.dll") (Join-Path $stage "$assembly.pdb") $Version $ExpectedCommit
             }
             if ($prefix -ceq 'plugins/SilksongCoop') { Assert-ThunderstoreMetadata $zip }
         } finally { $zip.Dispose() }

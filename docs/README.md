@@ -12,7 +12,7 @@ User-facing setup instructions and guides are located in the [English README](..
 - **Release Notes**: [CHANGELOG.md](../CHANGELOG.md)
 - **Release Preflight**: [Release Checklist](release-checklist.md) and [Packaging Guide](RELEASING.md)
 
-The development build is `4.0.3` and uses [protocol v14](protocol-v14.md). See the [candidate verification results](testing.md#candidate-verification) for the local UDP pass and open live checks.
+The development build is `4.0.4` and uses [protocol v15](protocol-v15.md). See [verification by build and layer](../README.md#verification-by-layer) for all current results.
 
 ---
 
@@ -23,7 +23,8 @@ Core architectural and operational specifications governing current development:
 | Document | Purpose |
 |---|---|
 | [Architecture](architecture.md) | System overview, module decomposition (`Core` vs `Mod`), transport abstraction, and data flow. |
-| [Protocol v14](protocol-v14.md) | Current wire protocol with ordered catch-up on Currency, Death and World. |
+| [Protocol v15](protocol-v15.md) | Development wire protocol and opt-in save sharing. |
+| [Protocol v14](protocol-v14.md) | Wire protocol for the 4.0.3 beta and its ordered World catch-up. |
 | [Protocol v12](protocol-v12.md) | Wire protocol for published versions 4.0.0 and 4.0.1. |
 | [State Authority](state-authority.md) | Host authority model, distributed entity replication, pickup deduplication, and revision ledgers. |
 | [Co-op Invariants](coop-invariants.md) | Historical implementation checklist with links to the current rules. |
@@ -46,7 +47,8 @@ Recent verification milestones, test infrastructure specifications, and active c
 
 | Document | Date | Description |
 |---|---|---|
-| [Candidate verification](testing.md#candidate-verification) | 2026-11-29 | Build, automated checks, local UDP gameplay and pending Steam verification. |
+| [Current verification](../README.md#verification-by-layer) | Current | Coverage and evidence by build, commit and platform. |
+| [Candidate verification](testing.md#candidate-verification) | 2026-11-29 | Historical 4.0.3 working tree evidence. |
 | [Audit](audit-2026-11-29.md) · [Sol plan](plan-sol-2026-11-29.md) · [Hydrogen plan](plan-hydrogen-2026-11-29.md) | 2026-11-29 | Audit findings and acceptance criteria for the 4.0.3 candidate. |
 | [Audit findings registry](audit-findings-2026-11-28.md) | 2026-11-28 | Findings and verification from the prior audit. |
 | [Stability Integration Review](stability-integration-review-2026-11-24.md) | 2026-11-24 | Branch integration, release gate fixes and test evidence. |

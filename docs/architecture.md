@@ -46,7 +46,7 @@ Gameplay actions are exposed via `IGameplayActions`. Unity adapters such as
   damage claim until the combined damage is lethal. Snapshots cannot resurrect a
   dead enemy and cannot raise HP before a newer local hit is acknowledged.
 - Pickups: claimed idempotently per item key.
-- World events / persistent values: `StateRevision` + `OriginPeerId`, idempotent per key. World events also carry their origin scene. See [protocol v14](protocol-v14.md).
+- World events / persistent values: `StateRevision` + `OriginPeerId`, idempotent per key. World events also carry their origin scene. See [protocol v15](protocol-v15.md).
 
 There is **no** vote-based conflict resolution. Enemy HP and death use the host
 as the authority described in `docs/state-authority.md`; world objects use
@@ -57,7 +57,7 @@ experimental full-mesh path; see `docs/multiplayer-3plus-analysis.md`.
 
 - Catch-up is a full replay of the registered world state (`PumpWorldReplay`), throttled and bounded.
 - `EnemySyncController.ResetSession()` clears revision bookkeeping and pending caches for the new session.
-- Peer readiness waits for the ordered Currency, Death and World markers.
+- Peers agree on opt-in save-sharing categories before catch-up. Peer readiness waits for the ordered Currency, Death and World markers.
   The wallet can replay unconfirmed transactions after a same-save reconnect.
   See [reconnect and resync](reconnect-and-resync.md).
 

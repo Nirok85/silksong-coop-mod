@@ -1,0 +1,68 @@
+{
+  "tag": "vX.Y.Z",
+  "commit": "<stable release commit>",
+  "game_build": "<Steam build ID from build-evidence.json>",
+  "manifest_sha256": "<manifest SHA-256 from build-evidence.json>",
+  "checks": {
+    "steam_p2p": {
+      "result": "pending",
+      "os": "",
+      "tested_at": "",
+      "notes": ""
+    },
+    "udp_lan_or_vpn": {
+      "result": "pending",
+      "os": "",
+      "tested_at": "",
+      "notes": ""
+    },
+    "reconnect": {
+      "result": "pending",
+      "os": "",
+      "tested_at": "",
+      "notes": ""
+    },
+    "scene_change": {
+      "result": "pending",
+      "os": "",
+      "tested_at": "",
+      "notes": ""
+    },
+    "death_revive": {
+      "result": "pending",
+      "os": "",
+      "tested_at": "",
+      "notes": ""
+    },
+    "pickup_during_join": {
+      "result": "pending",
+      "os": "",
+      "tested_at": "",
+      "notes": ""
+    },
+    "save_before_after": {
+      "result": "pending",
+      "os": "",
+      "tested_at": "",
+      "notes": ""
+    },
+    "save_sharing_permissions": {
+      "result": "pending",
+      "os": "",
+      "tested_at": "",
+      "notes": ""
+    },
+    "windows_full_install": {
+      "result": "pending",
+      "os": "",
+      "tested_at": "",
+      "notes": ""
+    },
+    "plugin_only_upgrade": {
+      "result": "pending",
+      "os": "",
+      "tested_at": "",
+      "notes": ""
+    }
+  }
+}

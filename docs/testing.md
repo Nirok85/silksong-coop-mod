@@ -72,6 +72,8 @@ property-based invariants, integration/E2E over UDP loopback.
 
 ## Candidate verification
 
+For the current status use [verification by build and layer](../README.md#verification-by-layer). The following run is historical.
+
 On 2026-11-29, the local 4.0.3/v14 working-tree candidate passed Release
 preflight with `-AllowDirty -NoRestore`. The build reported zero warnings and
 errors. xUnit passed 1907 tests, WalletPumpChecks 31, SolSessionChecks 7,
@@ -88,7 +90,7 @@ exception cleanup, failed clone cleanup and diagnostic export.
 
 Real Steam P2P needs a second Steam account. LAN/VPN, wider scene and revive
 coverage, and visual menu checks are still pending. Use the [release
-checklist](release-checklist.md#smoke-tests-manual) for those scenarios and the
+checklist](release-checklist.md#required-stable-release-matrix) for those scenarios and the
 [older stability report](stability-plan-verification-2026-11-23.md) as a
 record template. Repeat the release gates on the exact commit before publishing.
 

@@ -5,11 +5,11 @@ Headless UDP client used to verify a real game host without a second player.
 It performs the UDP transport handshake, counts received packet types and sends
 a `VitalsSync` packet (7/9 HP, 9/9 silk) once per second while connected.
 `CONNECTED` reports transport connection. Peer Ready requires the in-game
-catch-up exchange described in [protocol v14](../../docs/protocol-v14.md).
+catch-up exchange described in [protocol v15](../../docs/protocol-v15.md).
 
 ## Usage
 
-1. Start the game and open the co-op menu (F10).
+1. Start the game, load a save and open the co-op menu (F10). Before first hosting, confirm that you checked your save backup.
 2. Select **Host** → **HOST UDP (Room Code)**, or **СОЗДАТЬ КОМНАТУ UDP** in Russian.
 3. Copy the room code from the toast or the status tab.
 4. Run:

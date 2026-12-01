@@ -1,6 +1,6 @@
 # Reconnect and resync
 
-This guide describes the 4.0.3 candidate and [protocol v14](protocol-v14.md).
+This guide describes development 4.0.4 and [protocol v15](protocol-v15.md). Opt-in save sharing is agreed during `PeerReady`. Disabled categories omit their data from catch-up.
 
 ## What works today
 
@@ -51,7 +51,7 @@ snapshots on the same connection are ignored.
 
 ## Replay limits
 
-Connect verifies the game build. The save-instance token scopes catch-up
+Connect compares the game version reported by Unity (`Application.version`). The save-instance token scopes catch-up
 markers. World recovery replays the registered state, with up to 1024 world
 events and 2048 persistent values. Separate bounded queues hold events and
 values awaiting an unloaded scene or object. When a registry reaches its cap,

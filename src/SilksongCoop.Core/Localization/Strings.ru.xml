@@ -191,4 +191,14 @@
   <text key="alive">жив</text>
   <text key="dead">мёртв</text>
   <text key="  |  interp {0:F0} ms">  |  интерп. {0:F0} мс</text>
+  <text key="SAVE SHARING">ОБЩИЙ ПРОГРЕСС</text>
+  <text key="Co-op can change world state and bench checkpoints in your save. Back up your save before playing.">В кооперативе игра может сохранить изменения мира и точки отдыха. Сделайте резервную копию перед игрой.</text>
+  <text key="Steam and secret room codes authenticate connections. Play with people you trust.">Steam и секретный код комнаты подтверждают подключение. Играйте с теми, кому доверяете.</text>
+  <text key="Every player must choose the same options. Change them between sessions.">Выберите одинаковые настройки у всех игроков. Меняйте их между сессиями.</text>
+  <text key="I checked that I have a backup of my save">Я проверил, что у меня есть резервная копия сохранения</text>
+  <text key="Share rosaries, shell shards and currency pickups">Общие чётки, осколки и подбор валюты</text>
+  <text key="Share unlocks, fragments and permanent upgrades">Общие разблокировки, фрагменты и постоянные улучшения</text>
+  <text key="Share supported quest flags">Синхронизировать поддерживаемые квестовые флаги</text>
+  <text key="Check your save backup in the co-op menu before connecting.">Перед подключением подтвердите наличие резервной копии в меню кооператива.</text>
+  <text key="Save sharing settings differ. Choose the same options on each client.">Настройки общего прогресса различаются. Выберите одинаковые настройки у всех игроков.</text>
 </translations>

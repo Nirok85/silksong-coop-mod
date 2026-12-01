@@ -226,6 +226,48 @@ jobs:
         shell: pwsh
         run: ./scripts/preflight-release.ps1
 
+      - name: Package stable tag and record verification
+        if: github.ref_type == 'tag' && !contains(github.ref_name, '-')
+        env:
+          ManagedDir: ${{ vars.SILKSONG_MANAGED_DIR }}
+          SILKSONG_GAME_BUILD: ${{ vars.SILKSONG_GAME_BUILD }}
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_NAME -cnotmatch '^v(\d+\.\d+\.\d+)$') {
+            throw 'Stable release tags must use vX.Y.Z.'
+          }
+          $version = $Matches[1]
+          if ($env:SILKSONG_GAME_BUILD -notmatch '^[1-9]\d*$') {
+            throw 'Set SILKSONG_GAME_BUILD to the Steam build ID installed on the runner.'
+          }
+          $dist = Join-Path $env:RUNNER_TEMP "silksong-stable-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          ./scripts/package-release.ps1 -NoRestore -OutputDir $dist
+          ./scripts/verify-artifacts.ps1 -Version $version -Directory $dist -ExpectedCommit $env:GITHUB_SHA
+          $gameAssembly = Join-Path $env:ManagedDir 'Assembly-CSharp.dll'
+          $sums = Join-Path $dist "SilksongCoop_v${version}_SHA256SUMS.txt"
+          @{
+            tag = $env:GITHUB_REF_NAME
+            commit = $env:GITHUB_SHA
+            game_build = $env:SILKSONG_GAME_BUILD
+            game_assembly_sha256 = (Get-FileHash -LiteralPath $gameAssembly).Hash.ToLowerInvariant()
+            os = "$env:RUNNER_OS/$env:RUNNER_ARCH"
+            verified_at = (Get-Date).ToUniversalTime().ToString('o')
+            mod_build = 'pass'
+            game_bindings = 'pass'
+            core_and_adapter_tests = 'pass'
+            archive_verification = 'pass'
+            manifest_sha256 = (Get-FileHash -LiteralPath $sums).Hash.ToLowerInvariant()
+          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dist 'build-evidence.json')
+          "Stable tag $env:GITHUB_REF_NAME compiled and packaged at $env:GITHUB_SHA against Steam build $env:SILKSONG_GAME_BUILD on $env:RUNNER_OS/$env:RUNNER_ARCH." >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload stable archives and build evidence
+        if: github.ref_type == 'tag' && !contains(github.ref_name, '-')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: silksong-stable
+          path: ${{ runner.temp }}/silksong-stable-${{ github.run_id }}-${{ github.run_attempt }}/
+          if-no-files-found: error
+
   mod-status:
     name: Mod build status
     if: always()
@@ -233,7 +275,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       MOD_RESULT: ${{ needs.mod.result }}
-      REQUIRE_MOD: ${{ inputs.require_mod == true }}
+      REQUIRE_MOD: ${{ inputs.require_mod == true || (github.ref_type == 'tag' && !contains(github.ref_name, '-')) }}
     steps:
       - name: Report Mod build coverage
         shell: bash
@@ -243,9 +285,9 @@ jobs:
               echo "Mod compiled against game assemblies and passed release preflight." >> "$GITHUB_STEP_SUMMARY"
               ;;
             skipped)
-              echo "Mod build skipped. It requires an explicitly requested Mod build and an enabled Silksong runner." >> "$GITHUB_STEP_SUMMARY"
+              echo "Mod build skipped. The protected Silksong runner is disabled or this ref is ineligible." >> "$GITHUB_STEP_SUMMARY"
               if [ "$REQUIRE_MOD" = true ]; then
-                echo "::error::A Mod build was requested but the protected runner gate is closed."
+                echo "::error::This run requires a successful game-backed Mod build. Stable release is blocked when that build is skipped."
                 exit 1
               fi
               echo "::notice::Mod compilation was skipped."

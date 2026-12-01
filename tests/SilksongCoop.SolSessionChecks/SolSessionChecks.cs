@@ -10,12 +10,29 @@ using SilksongCoop.Mod.Services;
 
 InvalidTargetsPreserveLiveState();
 IncompatibleGameCannotStartSession();
+BackupConfirmationGatesHostAndJoin();
 DnsFailureAndCancellationPreserveLiveState();
 FailedBindEndsExactlyOnce();
 LobbyAndPeerReadinessAreDifferent();
 RoomCodeSurvivesRealUdpReconnect();
 DirectHostAcceptsResolvedIpv4();
-Console.WriteLine("SolSessionChecks: 7/7 passed.");
+Console.WriteLine("SolSessionChecks: 8/8 passed.");
+
+static void BackupConfirmationGatesHostAndJoin()
+{
+    using var fixture = new Fixture(_ => throw new InvalidOperationException("Started DNS before backup confirmation"));
+    fixture.Plugin.SaveBackupConfirmed = false;
+    var requests = new[]
+    {
+        fixture.Service.HostUdp(7777), fixture.Service.HostSteam(),
+        fixture.Service.JoinUdp("localhost"), fixture.Service.JoinSteam("42")
+    };
+    Require(requests.All(attempt => attempt.Stage == SessionAttemptStage.Failed &&
+        attempt.Error?.Contains("backup", StringComparison.Ordinal) == true), "Backup confirmation must gate host and join.");
+    Require(fixture.Udp.BoundPort == 0 && fixture.Steam.Opens == 0, "A transport opened before confirmation.");
+    fixture.Plugin.SaveBackupConfirmed = true;
+    Require(fixture.Service.HostSteam().Stage == SessionAttemptStage.CreatingLobby, "Confirmation must allow the next attempt.");
+}
 
 static void IncompatibleGameCannotStartSession()
 {
